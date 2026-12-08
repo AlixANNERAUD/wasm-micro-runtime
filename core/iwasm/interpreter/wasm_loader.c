@@ -3002,7 +3002,8 @@ load_memory(const uint8 **p_buf, const uint8 *buf_end, WASMMemory *memory,
             char *error_buf, uint32 error_buf_size)
 {
     const uint8 *p = *p_buf, *p_end = buf_end, *flags_start = p;
-    uint32 maximum_pages = 0, page_limit;
+    uint64 initial_pages, maximum_pages = 0;
+    uint32 page_limit;
     bool has_maximum;
 
     read_leb_uint32(p, p_end, memory->flags);
@@ -3015,10 +3016,6 @@ load_memory(const uint8 **p_buf, const uint8 *buf_end, WASMMemory *memory,
         return false;
 
     has_maximum = (memory->flags & MAX_PAGE_COUNT_FLAG) != 0;
-    read_leb_uint32(p, p_end, memory->init_page_count);
-    if (has_maximum)
-        read_leb_uint32(p, p_end, maximum_pages);
-
     memory->num_bytes_per_page = DEFAULT_NUM_BYTES_PER_PAGE;
     page_limit = memory->flags & MEMORY64_FLAG ? DEFAULT_MEM64_MAX_PAGES
                                                : DEFAULT_MAX_PAGES;
@@ -3026,6 +3023,12 @@ load_memory(const uint8 **p_buf, const uint8 *buf_end, WASMMemory *memory,
     if (memory->flags & CUSTOM_PAGE_SIZE_FLAG) {
         uint32 page_size_log2;
 
+        if (!read_leb((uint8 **)&p, p_end, 64, false, &initial_pages, error_buf,
+                      error_buf_size)
+            || (has_maximum
+                && !read_leb((uint8 **)&p, p_end, 64, false, &maximum_pages,
+                             error_buf, error_buf_size)))
+            return false;
         read_leb_uint32(p, p_end, page_size_log2);
         if (page_size_log2 == 0) {
             memory->num_bytes_per_page = 1;
@@ -3037,14 +3040,22 @@ load_memory(const uint8 **p_buf, const uint8 *buf_end, WASMMemory *memory,
             return false;
         }
     }
+    else
 #endif
+    {
+        read_leb_uint32(p, p_end, initial_pages);
+        if (has_maximum)
+            read_leb_uint32(p, p_end, maximum_pages);
+    }
 
-    if (memory->init_page_count > page_limit || maximum_pages > page_limit) {
+    if (initial_pages > page_limit || maximum_pages > page_limit) {
         set_error_buf(error_buf, error_buf_size,
-                      "memory size must be at most 65536 pages (4GiB)");
+                      page_limit == DEFAULT_MAX_PAGES
+                          ? "memory size must be at most 65536 pages (4GiB)"
+                          : "memory size must be at most 4,294,967,295 pages");
         return false;
     }
-    if (has_maximum && maximum_pages < memory->init_page_count) {
+    if (has_maximum && maximum_pages < initial_pages) {
         set_error_buf(error_buf, error_buf_size,
                       "size minimum must not be greater than maximum");
         return false;
@@ -3055,8 +3066,10 @@ load_memory(const uint8 **p_buf, const uint8 *buf_end, WASMMemory *memory,
                  * APP_MEMORY_MAX_GLOBAL_HEAP_PERCENT
                  / memory->num_bytes_per_page;
 #endif
-    memory->max_page_count =
-        has_maximum && maximum_pages < page_limit ? maximum_pages : page_limit;
+    memory->init_page_count = (uint32)initial_pages;
+    memory->max_page_count = has_maximum && maximum_pages < page_limit
+                                 ? (uint32)maximum_pages
+                                 : page_limit;
     *p_buf = p;
     return true;
 fail:

@@ -144,6 +144,19 @@ TEST_F(CustomPageSizesTest, invalid_page_size)
     EXPECT_STREQ(error, "WASM module load failed: invalid custom page size");
 }
 
+TEST_F(CustomPageSizesTest, rejects_page_count_above_memory32_limit)
+{
+    /* (module (memory 0x100000000 (pagesize 1))) */
+    uint8_t oversized[] = { 0x00, 0x61, 0x73, 0x6d, 0x01, 0x00,
+                            0x00, 0x00, 0x05, 0x08, 0x01, 0x08,
+                            0x80, 0x80, 0x80, 0x80, 0x10, 0x00 };
+    module =
+        wasm_runtime_load(oversized, sizeof(oversized), error, sizeof(error));
+    EXPECT_EQ(module, nullptr);
+    EXPECT_STREQ(error, "WASM module load failed: memory size must be at most "
+                        "4,294,967,295 pages");
+}
+
 TEST(CustomPageSizes, c_api_reports_pages_and_bytes)
 {
     std::unique_ptr<wasm_engine_t, decltype(&wasm_engine_delete)> engine(
