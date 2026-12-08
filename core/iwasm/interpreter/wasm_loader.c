@@ -2642,8 +2642,8 @@ wasm_loader_resolve_table(const char *module_name, const char *table_name,
 
 static WASMMemory *
 wasm_loader_resolve_memory(const char *module_name, const char *memory_name,
-                           uint32 init_page_count, uint32 max_page_count,
-                           char *error_buf, uint32 error_buf_size)
+                           const WASMMemory *type, char *error_buf,
+                           uint32 error_buf_size)
 {
     WASMModuleCommon *module_reg;
     WASMMemory *memory = NULL;
@@ -2674,11 +2674,17 @@ wasm_loader_resolve_memory(const char *module_name, const char *memory_name,
         memory =
             &(module->memories[export->index - module->import_memory_count]);
     }
-    if (memory->init_page_count < init_page_count
-        || memory->max_page_count > max_page_count) {
-        LOG_DEBUG("%s,%s failed type check(%d-%d), expected(%d-%d)",
-                  module_name, memory_name, memory->init_page_count,
-                  memory->max_page_count, init_page_count, max_page_count);
+    if (!memory) {
+        set_error_buf(error_buf, error_buf_size, "unknown import");
+        return NULL;
+    }
+    if (
+#if WASM_ENABLE_CUSTOM_PAGE_SIZES != 0
+        (memory->num_bytes_per_page == 1) != (type->num_bytes_per_page == 1) ||
+#endif
+        memory->init_page_count < type->init_page_count
+        || memory->max_page_count > type->max_page_count) {
+        LOG_DEBUG("%s,%s failed memory type check", module_name, memory_name);
         set_error_buf(error_buf, error_buf_size, "incompatible import type");
         return NULL;
     }
@@ -2992,56 +2998,69 @@ fail:
 }
 
 static bool
-check_memory_init_size(bool is_memory64, uint32 init_size, char *error_buf,
-                       uint32 error_buf_size)
+load_memory(const uint8 **p_buf, const uint8 *buf_end, WASMMemory *memory,
+            char *error_buf, uint32 error_buf_size)
 {
-    uint32 default_max_size =
-        is_memory64 ? DEFAULT_MEM64_MAX_PAGES : DEFAULT_MAX_PAGES;
+    const uint8 *p = *p_buf, *p_end = buf_end, *flags_start = p;
+    uint32 maximum_pages = 0, page_limit;
+    bool has_maximum;
 
-    if (!is_memory64 && init_size > default_max_size) {
+    read_leb_uint32(p, p_end, memory->flags);
+    if (p - flags_start != 1) {
+        set_error_buf(error_buf, error_buf_size, "invalid limits flags");
+        return false;
+    }
+    if (!wasm_memory_check_flags(memory->flags, error_buf, error_buf_size,
+                                 false))
+        return false;
+
+    has_maximum = (memory->flags & MAX_PAGE_COUNT_FLAG) != 0;
+    read_leb_uint32(p, p_end, memory->init_page_count);
+    if (has_maximum)
+        read_leb_uint32(p, p_end, maximum_pages);
+
+    memory->num_bytes_per_page = DEFAULT_NUM_BYTES_PER_PAGE;
+    page_limit = memory->flags & MEMORY64_FLAG ? DEFAULT_MEM64_MAX_PAGES
+                                               : DEFAULT_MAX_PAGES;
+#if WASM_ENABLE_CUSTOM_PAGE_SIZES != 0
+    if (memory->flags & CUSTOM_PAGE_SIZE_FLAG) {
+        uint32 page_size_log2;
+
+        read_leb_uint32(p, p_end, page_size_log2);
+        if (page_size_log2 == 0) {
+            memory->num_bytes_per_page = 1;
+            page_limit = UINT32_MAX;
+        }
+        else if (page_size_log2 != 16) {
+            set_error_buf(error_buf, error_buf_size,
+                          "invalid custom page size");
+            return false;
+        }
+    }
+#endif
+
+    if (memory->init_page_count > page_limit || maximum_pages > page_limit) {
         set_error_buf(error_buf, error_buf_size,
                       "memory size must be at most 65536 pages (4GiB)");
         return false;
     }
-#if WASM_ENABLE_MEMORY64 != 0
-    else if (is_memory64 && init_size > default_max_size) {
-        set_error_buf(
-            error_buf, error_buf_size,
-            "memory size must be at most 4,294,967,295 pages (274 Terabyte)");
-        return false;
-    }
-#endif
-    return true;
-}
-
-static bool
-check_memory_max_size(bool is_memory64, uint32 init_size, uint32 max_size,
-                      char *error_buf, uint32 error_buf_size)
-{
-    uint32 default_max_size =
-        is_memory64 ? DEFAULT_MEM64_MAX_PAGES : DEFAULT_MAX_PAGES;
-
-    if (max_size < init_size) {
+    if (has_maximum && maximum_pages < memory->init_page_count) {
         set_error_buf(error_buf, error_buf_size,
                       "size minimum must not be greater than maximum");
         return false;
     }
 
-    if (!is_memory64 && max_size > default_max_size) {
-        set_error_buf(error_buf, error_buf_size,
-                      "memory size must be at most 65536 pages (4GiB)");
-        return false;
-    }
-#if WASM_ENABLE_MEMORY64 != 0
-    else if (is_memory64 && max_size > default_max_size) {
-        set_error_buf(
-            error_buf, error_buf_size,
-            "memory size must be at most 4,294,967,295 pages (274 Terabyte)");
-        return false;
-    }
+#if WASM_ENABLE_APP_FRAMEWORK != 0
+    page_limit = (uint64)wasm_runtime_memory_pool_size()
+                 * APP_MEMORY_MAX_GLOBAL_HEAP_PERCENT
+                 / memory->num_bytes_per_page;
 #endif
-
+    memory->max_page_count =
+        has_maximum && maximum_pages < page_limit ? maximum_pages : page_limit;
+    *p_buf = p;
     return true;
+fail:
+    return false;
 }
 
 static bool
@@ -3050,60 +3069,14 @@ load_memory_import(const uint8 **p_buf, const uint8 *buf_end,
                    const char *memory_name, WASMMemoryImport *memory,
                    char *error_buf, uint32 error_buf_size)
 {
-    const uint8 *p = *p_buf, *p_end = buf_end, *p_org;
-#if WASM_ENABLE_APP_FRAMEWORK != 0
-    uint32 pool_size = wasm_runtime_memory_pool_size();
-    uint32 max_page_count = pool_size * APP_MEMORY_MAX_GLOBAL_HEAP_PERCENT
-                            / DEFAULT_NUM_BYTES_PER_PAGE;
-#else
-    uint32 max_page_count;
-#endif /* WASM_ENABLE_APP_FRAMEWORK */
-    uint32 mem_flag = 0;
-    bool is_memory64 = false;
-    uint32 declare_init_page_count = 0;
-    uint32 declare_max_page_count = 0;
+    WASMMemory *type = &memory->mem_type;
 #if WASM_ENABLE_MULTI_MODULE != 0
     WASMModule *sub_module = NULL;
     WASMMemory *linked_memory = NULL;
 #endif
 
-    p_org = p;
-    read_leb_uint32(p, p_end, mem_flag);
-    is_memory64 = mem_flag & MEMORY64_FLAG;
-    if (p - p_org > 1) {
-        LOG_VERBOSE("integer representation too long(import memory)");
-        set_error_buf(error_buf, error_buf_size, "invalid limits flags");
+    if (!load_memory(p_buf, buf_end, type, error_buf, error_buf_size))
         return false;
-    }
-
-    if (!wasm_memory_check_flags(mem_flag, error_buf, error_buf_size, false)) {
-        return false;
-    }
-
-    read_leb_uint32(p, p_end, declare_init_page_count);
-    if (!check_memory_init_size(is_memory64, declare_init_page_count, error_buf,
-                                error_buf_size)) {
-        return false;
-    }
-
-#if WASM_ENABLE_APP_FRAMEWORK == 0
-    max_page_count = is_memory64 ? DEFAULT_MEM64_MAX_PAGES : DEFAULT_MAX_PAGES;
-#endif
-    if (mem_flag & MAX_PAGE_COUNT_FLAG) {
-        read_leb_uint32(p, p_end, declare_max_page_count);
-        if (!check_memory_max_size(is_memory64, declare_init_page_count,
-                                   declare_max_page_count, error_buf,
-                                   error_buf_size)) {
-            return false;
-        }
-        if (declare_max_page_count > max_page_count) {
-            declare_max_page_count = max_page_count;
-        }
-    }
-    else {
-        /* Limit the maximum memory size to max_page_count */
-        declare_max_page_count = max_page_count;
-    }
 
 #if WASM_ENABLE_MULTI_MODULE != 0
     if (!wasm_runtime_is_built_in_module(sub_module_name)) {
@@ -3112,16 +3085,19 @@ load_memory_import(const uint8 **p_buf, const uint8 *buf_end,
             error_buf_size);
         if (sub_module) {
             linked_memory = wasm_loader_resolve_memory(
-                sub_module_name, memory_name, declare_init_page_count,
-                declare_max_page_count, error_buf, error_buf_size);
+                sub_module_name, memory_name, type, error_buf, error_buf_size);
+#if WASM_ENABLE_CUSTOM_PAGE_SIZES != 0
+            if (!linked_memory)
+                return false;
+#endif
             if (linked_memory) {
                 /**
                  * reset with linked memory limit
                  */
                 memory->import_module = sub_module;
                 memory->import_memory_linked = linked_memory;
-                declare_init_page_count = linked_memory->init_page_count;
-                declare_max_page_count = linked_memory->max_page_count;
+                type->init_page_count = linked_memory->init_page_count;
+                type->max_page_count = linked_memory->max_page_count;
             }
         }
     }
@@ -3138,15 +3114,16 @@ load_memory_import(const uint8 **p_buf, const uint8 *buf_end,
             return false;
         }
 
-        if (declare_init_page_count > spectest_memory_init_page
-            || declare_max_page_count < spectest_memory_max_page) {
+        if (type->num_bytes_per_page != DEFAULT_NUM_BYTES_PER_PAGE
+            || type->init_page_count > spectest_memory_init_page
+            || type->max_page_count < spectest_memory_max_page) {
             set_error_buf(error_buf, error_buf_size,
                           "incompatible import type");
             return false;
         }
 
-        declare_init_page_count = spectest_memory_init_page;
-        declare_max_page_count = spectest_memory_max_page;
+        type->init_page_count = spectest_memory_init_page;
+        type->max_page_count = spectest_memory_max_page;
     }
 #if WASM_ENABLE_WASI_TEST != 0
     /* a case in wasi-testsuite which imports ("foo" "bar") */
@@ -3160,30 +3137,21 @@ load_memory_import(const uint8 **p_buf, const uint8 *buf_end,
             return false;
         }
 
-        if (declare_init_page_count > spectest_memory_init_page
-            || declare_max_page_count < spectest_memory_max_page) {
+        if (type->num_bytes_per_page != DEFAULT_NUM_BYTES_PER_PAGE
+            || type->init_page_count > spectest_memory_init_page
+            || type->max_page_count < spectest_memory_max_page) {
             set_error_buf(error_buf, error_buf_size,
                           "incompatible import type");
             return false;
         }
 
-        declare_init_page_count = spectest_memory_init_page;
-        declare_max_page_count = spectest_memory_max_page;
+        type->init_page_count = spectest_memory_init_page;
+        type->max_page_count = spectest_memory_max_page;
     }
 #endif
 
-    /* now we believe all declaration are ok */
-    memory->mem_type.flags = mem_flag;
-    memory->mem_type.init_page_count = declare_init_page_count;
-    memory->mem_type.max_page_count = declare_max_page_count;
-    memory->mem_type.num_bytes_per_page = DEFAULT_NUM_BYTES_PER_PAGE;
-
-    *p_buf = p;
-
     (void)parent_module;
     return true;
-fail:
-    return false;
 }
 
 #if WASM_ENABLE_TAGS != 0
@@ -3462,64 +3430,6 @@ load_table(const uint8 **p_buf, const uint8 *buf_end, WASMModule *module,
     if (table->table_type.elem_type == VALUE_TYPE_EXTERNREF)
         module->is_ref_types_used = true;
 #endif
-
-    *p_buf = p;
-    return true;
-fail:
-    return false;
-}
-
-static bool
-load_memory(const uint8 **p_buf, const uint8 *buf_end, WASMMemory *memory,
-            char *error_buf, uint32 error_buf_size)
-{
-    const uint8 *p = *p_buf, *p_end = buf_end, *p_org;
-#if WASM_ENABLE_APP_FRAMEWORK != 0
-    uint32 pool_size = wasm_runtime_memory_pool_size();
-    uint32 max_page_count = pool_size * APP_MEMORY_MAX_GLOBAL_HEAP_PERCENT
-                            / DEFAULT_NUM_BYTES_PER_PAGE;
-#else
-    uint32 max_page_count;
-#endif
-    bool is_memory64 = false;
-
-    p_org = p;
-    read_leb_uint32(p, p_end, memory->flags);
-    is_memory64 = memory->flags & MEMORY64_FLAG;
-    if (p - p_org > 1) {
-        LOG_VERBOSE("integer representation too long(memory)");
-        set_error_buf(error_buf, error_buf_size, "invalid limits flags");
-        return false;
-    }
-
-    if (!wasm_memory_check_flags(memory->flags, error_buf, error_buf_size,
-                                 false)) {
-        return false;
-    }
-
-    read_leb_uint32(p, p_end, memory->init_page_count);
-    if (!check_memory_init_size(is_memory64, memory->init_page_count, error_buf,
-                                error_buf_size))
-        return false;
-
-#if WASM_ENABLE_APP_FRAMEWORK == 0
-    max_page_count = is_memory64 ? DEFAULT_MEM64_MAX_PAGES : DEFAULT_MAX_PAGES;
-#endif
-    if (memory->flags & 1) {
-        read_leb_uint32(p, p_end, memory->max_page_count);
-        if (!check_memory_max_size(is_memory64, memory->init_page_count,
-                                   memory->max_page_count, error_buf,
-                                   error_buf_size))
-            return false;
-        if (memory->max_page_count > max_page_count)
-            memory->max_page_count = max_page_count;
-    }
-    else {
-        /* Limit the maximum memory size to max_page_count */
-        memory->max_page_count = max_page_count;
-    }
-
-    memory->num_bytes_per_page = DEFAULT_NUM_BYTES_PER_PAGE;
 
     *p_buf = p;
     return true;
@@ -6725,7 +6635,9 @@ load_from_sections(WASMModule *module, WASMSection *sections,
                     init_memory_size =
                         (uint64)memory_import->mem_type.num_bytes_per_page
                         * memory_import->mem_type.init_page_count;
-                    if (shrunk_memory_size <= init_memory_size) {
+                    if (shrunk_memory_size <= init_memory_size
+                        && !(memory_import->mem_type.flags
+                             & CUSTOM_PAGE_SIZE_FLAG)) {
                         /* Reset memory info to decrease memory usage */
                         memory_import->mem_type.num_bytes_per_page =
                             (uint32)shrunk_memory_size;
@@ -6739,7 +6651,8 @@ load_from_sections(WASMModule *module, WASMSection *sections,
                     WASMMemory *memory = &module->memories[0];
                     init_memory_size = (uint64)memory->num_bytes_per_page
                                        * memory->init_page_count;
-                    if (shrunk_memory_size <= init_memory_size) {
+                    if (shrunk_memory_size <= init_memory_size
+                        && !(memory->flags & CUSTOM_PAGE_SIZE_FLAG)) {
                         /* Reset memory info to decrease memory usage */
                         memory->num_bytes_per_page = (uint32)shrunk_memory_size;
                         memory->init_page_count = 1;
@@ -6757,7 +6670,8 @@ load_from_sections(WASMModule *module, WASMSection *sections,
                 &module->import_memories[0].u.memory;
             /* Only resize the memory to one big page if num_bytes_per_page is
              * in valid range of uint32 */
-            if (memory_import->mem_type.init_page_count < DEFAULT_MAX_PAGES) {
+            if (memory_import->mem_type.init_page_count < DEFAULT_MAX_PAGES
+                && !(memory_import->mem_type.flags & CUSTOM_PAGE_SIZE_FLAG)) {
                 memory_import->mem_type.num_bytes_per_page *=
                     memory_import->mem_type.init_page_count;
 
@@ -6773,7 +6687,8 @@ load_from_sections(WASMModule *module, WASMSection *sections,
             WASMMemory *memory = &module->memories[0];
             /* Only resize(shrunk) the memory size if num_bytes_per_page is in
              * valid range of uint32 */
-            if (memory->init_page_count < DEFAULT_MAX_PAGES) {
+            if (memory->init_page_count < DEFAULT_MAX_PAGES
+                && !(memory->flags & CUSTOM_PAGE_SIZE_FLAG)) {
                 memory->num_bytes_per_page *= memory->init_page_count;
                 if (memory->init_page_count > 0)
                     memory->init_page_count = memory->max_page_count = 1;

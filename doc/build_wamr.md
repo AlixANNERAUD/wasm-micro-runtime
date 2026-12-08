@@ -104,6 +104,7 @@ The same rule applies to the `product-mini` platform files and to the top-level 
 | [WAMR_BUILD_LOAD_CUSTOM_SECTION](#load-wasm-custom-sections)                                             | loading custom sections              |
 | [WAMR_BUILD_LOG](#log-system)                                                                            | log system                           |
 | [WAMR_BUILD_MEMORY64](#memory64-feature)                                                                 | memory64 support                     |
+| [WAMR_BUILD_CUSTOM_PAGE_SIZES](#custom-page-sizes) | Custom WebAssembly memory page sizes |
 | [WAMR_BUILD_MEMORY_PROFILING](#memory-profiling-experiment)                                              | memory profiling                     |
 | [WAMR_BUILD_MEMORY_TRACING](#memory-tracing)                                                             | memory tracing                       |
 | [WAMR_BUILD_MINI_LOADER](#wasm-mini-loader) :warning: :exclamation:                                      | mini loader                          |
@@ -294,6 +295,22 @@ Use fast jit as the first tier and LLVM JIT as the second tier.
 
 > [!WARNING]
 > Supported only in classic interpreter mode and AOT mode. It requires a 64-bit target (the build configuration errors out otherwise) and automatically disables hardware-trap boundary checks (`WAMR_DISABLE_HW_BOUND_CHECK`).
+
+### **custom page sizes**
+
+- **WAMR_BUILD_CUSTOM_PAGE_SIZES**=1/0, default to off.
+
+Enable this option to load WebAssembly memories with an explicit page size
+of 1 byte or 64 KiB. The classic and fast interpreters support this option
+with the full loader. AOT and JIT reject modules that use the custom page
+size flag. This build uses software bounds checks to enforce exact byte
+bounds.
+
+Memory limits, `memory.size`, `memory.grow`, and the C API page-count
+functions use the memory's declared page size. WAMR supports up to
+4,294,967,295 pages of 1 byte, subject to the allocator and the host limit.
+Set the host-managed heap size to zero for these modules unless they export
+their own `malloc` and `free`.
 
 ### **thread manager**
 

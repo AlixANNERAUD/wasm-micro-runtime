@@ -1751,22 +1751,32 @@ wasm_enlarge_memory_internal(WASMModuleInstanceCommon *module,
     memory->memory_data = memory_data_new;
 #else
     if (full_size_mmaped) {
+        uint64 protect_start = total_size_old, protect_end = total_size_new;
+#if WASM_ENABLE_CUSTOM_PAGE_SIZES != 0
+        if (num_bytes_per_page == 1) {
+            uint64 page_size = os_getpagesize();
+            protect_start = align_as_and_cast(protect_start, page_size);
+            protect_end = align_as_and_cast(protect_end, page_size);
+        }
+#endif
+        uint8 *protect_address = memory->memory_data + protect_start;
+        uint64 protect_size = protect_end - protect_start;
+
 #ifdef BH_PLATFORM_WINDOWS
-        if (!os_mem_commit(memory->memory_data_end,
-                           total_size_new - total_size_old,
-                           MMAP_PROT_READ | MMAP_PROT_WRITE)) {
+        if (protect_size
+            && !os_mem_commit(protect_address, protect_size,
+                              MMAP_PROT_READ | MMAP_PROT_WRITE)) {
             ret = false;
             goto return_func;
         }
 #endif
 
-        if (os_mprotect(memory->memory_data_end,
-                        total_size_new - total_size_old,
-                        MMAP_PROT_READ | MMAP_PROT_WRITE)
-            != 0) {
+        if (protect_size
+            && os_mprotect(protect_address, protect_size,
+                           MMAP_PROT_READ | MMAP_PROT_WRITE)
+                   != 0) {
 #ifdef BH_PLATFORM_WINDOWS
-            os_mem_decommit(memory->memory_data_end,
-                            total_size_new - total_size_old);
+            os_mem_decommit(protect_address, protect_size);
 #endif
             ret = false;
             goto return_func;
@@ -2061,7 +2071,7 @@ wasm_allocate_linear_memory(uint8 **data, bool is_shared_memory,
                             uint64 init_page_count, uint64 max_page_count,
                             uint64 *memory_data_size)
 {
-    uint64 map_size, page_size;
+    uint64 map_size, page_size, commit_size;
 
     bh_assert(data);
     bh_assert(memory_data_size);
@@ -2090,7 +2100,12 @@ wasm_allocate_linear_memory(uint8 **data, bool is_shared_memory,
     *memory_data_size = init_page_count * num_bytes_per_page;
 
     bh_assert(*memory_data_size <= GET_MAX_LINEAR_MEMORY_SIZE(is_memory64));
-    *memory_data_size = align_as_and_cast(*memory_data_size, page_size);
+    commit_size = align_as_and_cast(*memory_data_size, page_size);
+#if WASM_ENABLE_CUSTOM_PAGE_SIZES != 0
+    /* Keep host page padding outside the guest's byte bounds. */
+    if (num_bytes_per_page != 1)
+#endif
+        *memory_data_size = commit_size;
 
     if (map_size > 0) {
 #if WASM_MEM_ALLOC_WITH_USAGE != 0
@@ -2103,7 +2118,7 @@ wasm_allocate_linear_memory(uint8 **data, bool is_shared_memory,
             return BHT_ERROR;
         }
 #else
-        if (!(*data = wasm_mmap_linear_memory(map_size, *memory_data_size))) {
+        if (!(*data = wasm_mmap_linear_memory(map_size, commit_size))) {
             return BHT_ERROR;
         }
 #endif

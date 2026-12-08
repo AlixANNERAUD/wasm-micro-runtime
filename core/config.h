@@ -715,6 +715,10 @@ unless used elsewhere */
 #endif
 
 /* Disable memory64 by default */
+#ifndef WASM_ENABLE_CUSTOM_PAGE_SIZES
+#define WASM_ENABLE_CUSTOM_PAGE_SIZES 0
+#endif
+
 #ifndef WASM_ENABLE_MEMORY64
 #define WASM_ENABLE_MEMORY64 0
 #endif

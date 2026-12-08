@@ -321,6 +321,15 @@ memory_instantiate(WASMModuleInstance *module_inst, WASMModuleInstance *parent,
             heap_size = 0;
         }
 
+#if WASM_ENABLE_CUSTOM_PAGE_SIZES != 0
+        if (heap_size > 0 && (flags & CUSTOM_PAGE_SIZE_FLAG)) {
+            set_error_buf(
+                error_buf, error_buf_size,
+                "custom page sizes require a guest allocator or --heap-size=0");
+            return NULL;
+        }
+#endif
+
         /* If initial memory is the largest size allowed, disallowing insert
          * host managed heap */
         if (heap_size > 0
@@ -448,11 +457,11 @@ memory_instantiate(WASMModuleInstance *module_inst, WASMModuleInstance *parent,
     memory->cur_page_count = init_page_count;
     memory->max_page_count = max_page_count;
     memory->memory_data_size = memory_data_size;
+    memory->memory_data_end = memory->memory_data + memory_data_size;
 
     if (memory_idx == 0) {
         memory->heap_data = memory->memory_data + heap_offset;
         memory->heap_data_end = memory->heap_data + heap_size;
-        memory->memory_data_end = memory->memory_data + memory_data_size;
     }
 
     /* Initialize heap */
