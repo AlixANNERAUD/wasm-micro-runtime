@@ -28,6 +28,7 @@ function help()
     echo "-G enable GC feature"
     echo "-W enable memory64 feature"
     echo "-E enable multi memory feature"
+    echo "-Z enable custom page sizes feature"
     echo "-X enable XIP feature"
     echo "-e enable exception handling"
     echo "-x test SGX"
@@ -69,6 +70,7 @@ ENABLE_GC=0
 ENABLE_EXTENDED_CONST_EXPR=0
 ENABLE_MEMORY64=0
 ENABLE_MULTI_MEMORY=0
+ENABLE_CUSTOM_PAGE_SIZES=0
 ENABLE_XIP=0
 ENABLE_EH=0
 ENABLE_DEBUG_VERSION=0
@@ -97,7 +99,7 @@ REQUIREMENT_NAME=""
 # Initialize an empty array for subrequirement IDs
 SUBREQUIREMENT_IDS=()
 
-while getopts ":s:cabgvt:m:MCpSXexwWEPGQF:j:T:r:A:NU" opt
+while getopts ":s:cabgvt:m:MCpSXexwWEPGQF:j:T:r:A:NUZ" opt
 do
     OPT_PARSED="TRUE"
     case $opt in
@@ -164,6 +166,10 @@ do
         echo "enable multi memory feature(auto enable multi module)"
         ENABLE_MULTI_MEMORY=1
         ENABLE_MULTI_MODULE=1
+        ;;
+        Z)
+        echo "enable custom page sizes feature"
+        ENABLE_CUSTOM_PAGE_SIZES=1
         ;;
         C)
         echo "enable code coverage"
@@ -596,7 +602,13 @@ function spec_test()
     echo "downloading spec test cases..."
 
     rm -rf spec
-    if [ ${ENABLE_MULTI_THREAD} == 1 ]; then
+    if [[ ${ENABLE_CUSTOM_PAGE_SIZES} == 1 ]]; then
+        echo "copy the custom page sizes test cases"
+
+        mkdir -p spec/test/core || exit 1
+        cp ../custom-page-sizes/*.wast spec/test/core/ || exit 1
+        pushd spec || exit 1
+    elif [ ${ENABLE_MULTI_THREAD} == 1 ]; then
         echo "checkout spec from threads proposal"
 
         # check spec test cases for threads
@@ -762,6 +774,10 @@ function spec_test()
 
     if [[ 1 == ${ENABLE_MEMORY64} ]]; then
         ARGS_FOR_SPEC_TEST+="--memory64 "
+    fi
+
+    if [[ 1 == ${ENABLE_CUSTOM_PAGE_SIZES} ]]; then
+        ARGS_FOR_SPEC_TEST+="--custom-page-sizes "
     fi
 
     # multi memory is only enabled in interp and aot mode
@@ -1087,6 +1103,14 @@ function do_execute_in_running_mode()
     # filter out uncompatible running mode based on targeting proposal features
     # keep alpha order
 
+    if [[ ${ENABLE_CUSTOM_PAGE_SIZES} -eq 1 ]]; then
+        if [[ "${RUNNING_MODE}" != "classic-interp" \
+                && "${RUNNING_MODE}" != "fast-interp" ]]; then
+            echo "support custom page sizes in both interp modes"
+            return 0
+        fi
+    fi
+
     if [[ ${ENABLE_EH} -eq 1 ]]; then
         if [[ "${RUNNING_MODE}" != "classic-interp" ]]; then
             echo "support exception handling in classic-interp"
@@ -1221,6 +1245,10 @@ function trigger()
         EXTRA_COMPILE_FLAGS+=" -DWAMR_BUILD_MULTI_MEMORY=1"
     else
         EXTRA_COMPILE_FLAGS+=" -DWAMR_BUILD_MULTI_MEMORY=0"
+    fi
+
+    if [[ ${ENABLE_CUSTOM_PAGE_SIZES} == 1 ]];then
+        EXTRA_COMPILE_FLAGS+=" -DWAMR_BUILD_CUSTOM_PAGE_SIZES=1"
     fi
 
     if [[ ${ENABLE_MULTI_THREAD} == 1 ]];then

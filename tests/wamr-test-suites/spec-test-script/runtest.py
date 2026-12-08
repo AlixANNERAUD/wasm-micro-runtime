@@ -345,6 +345,9 @@ parser.add_argument('--memory64', default=False, action='store_true',
 parser.add_argument('--multi-memory', default=False, action='store_true',
         help='Test with multi-memory(with multi-module auto enabled)')
 
+parser.add_argument('--custom-page-sizes', default=False, action='store_true',
+        help='Test with custom page sizes')
+
 parser.add_argument('--qemu', default=False, action='store_true',
         help="Enable QEMU")
 
@@ -1109,6 +1112,8 @@ def compile_wast_to_wasm(form, wast_tempfile, wasm_tempfile, opts):
     # default arguments
     if opts.gc:
         cmd = [opts.wast2wasm, "-u", "-d", wast_tempfile, "-o", wasm_tempfile]
+    elif opts.custom_page_sizes:
+        cmd = [opts.wast2wasm, "--enable-custom-page-sizes", "--no-check", wast_tempfile, "-o", wasm_tempfile ]
     elif opts.eh:
         cmd = [opts.wast2wasm, "--enable-threads", "--no-check", "--enable-exceptions", "--enable-tail-call", wast_tempfile, "-o", wasm_tempfile ]
     elif opts.memory64:
