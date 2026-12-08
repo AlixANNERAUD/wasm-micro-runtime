@@ -67,6 +67,15 @@ endfunction()
 # Please keep this list in sync with tests/unit/unsupported-features/CMakeLists.txt
 # and tests/wamr-test-suites/test_wamr.sh
 
+# Custom page sizes need software bounds checks, which disables the hardware
+# bounds checks of the whole runtime. wamrc omits software bounds checks on
+# 64-bit targets by default, so AOT modules would run unchecked.
+if(WAMR_BUILD_CUSTOM_PAGE_SIZES EQUAL 1)
+  check_aot_mode_error("Unsupported build configuration: CUSTOM_PAGE_SIZES + AOT")
+  check_fast_jit_error("Unsupported build configuration: CUSTOM_PAGE_SIZES + FAST_JIT")
+  check_llvm_jit_error("Unsupported build configuration: CUSTOM_PAGE_SIZES + JIT")
+endif()
+
 if(WAMR_BUILD_EXCE_HANDLING EQUAL 1)
   check_aot_mode_error("Unsupported build configuration: EXCE_HANDLING + AOT")
   check_fast_interp_error("Unsupported build configuration: EXCE_HANDLING + FAST_INTERP")
