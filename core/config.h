@@ -714,6 +714,11 @@ unless used elsewhere */
 #define WASM_ENABLE_AOT_INTRINSICS 0
 #endif
 
+/* Disable custom page sizes by default */
+#ifndef WASM_ENABLE_CUSTOM_PAGE_SIZES
+#define WASM_ENABLE_CUSTOM_PAGE_SIZES 0
+#endif
+
 /* Disable memory64 by default */
 #ifndef WASM_ENABLE_MEMORY64
 #define WASM_ENABLE_MEMORY64 0

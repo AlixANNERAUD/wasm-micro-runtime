@@ -783,6 +783,11 @@ WASM_RUNTIME_API_EXTERN void
 wasm_runtime_instantiation_args_set_host_managed_heap_size(
     struct InstantiationArgs2 *p, uint32_t v);
 
+/**
+ * Set the maximum in pages of each memory's declared page size. Set zero
+ * to use the module maximum. A value below the initial page count is raised
+ * to the initial page count.
+ */
 WASM_RUNTIME_API_EXTERN void
 wasm_runtime_instantiation_args_set_max_memory_pages(
     struct InstantiationArgs2 *p, uint32_t v);

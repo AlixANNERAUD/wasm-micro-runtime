@@ -72,6 +72,7 @@ The same rule applies to the `product-mini` platform files and to the top-level 
 | [WAMR_BUILD_BULK_MEMORY](#bulk-memory-feature)                                                           | bulk memory                          |
 | [WAMR_BUILD_COPY_CALL_STACK](#copy-call-stack)                                                           | copy call stack                      |
 | [WAMR_BUILD_CUSTOM_NAME_SECTION](#name-section)                                                          | name section                         |
+| [WAMR_BUILD_CUSTOM_PAGE_SIZES](#custom-page-sizes)                                                       | custom page sizes                    |
 | [WAMR_BUILD_DEBUG_AOT](#source-debugging-features)                                                       | debug AoT                            |
 | [WAMR_BUILD_DEBUG_INTERP](#source-debugging-features)                                                    | debug interpreter                    |
 | [WAMR_BUILD_DUMP_CALL_STACK](#dump-call-stack-feature)                                                   | dump call stack                      |
@@ -294,6 +295,38 @@ Use fast jit as the first tier and LLVM JIT as the second tier.
 
 > [!WARNING]
 > Supported only in classic interpreter mode and AOT mode. It requires a 64-bit target (the build configuration errors out otherwise) and automatically disables hardware-trap boundary checks (`WAMR_DISABLE_HW_BOUND_CHECK`).
+
+### **custom page sizes**
+
+- **WAMR_BUILD_CUSTOM_PAGE_SIZES**=1/0, default to off.
+
+Enable this option to load WebAssembly memories with an explicit page size
+of 1 byte or 64 KiB.
+
+> [!WARNING]
+> Supported only in the classic and fast interpreters, with the full loader.
+> The build configuration errors out if you enable AOT, fast JIT or LLVM JIT
+> too. Several `product-mini` platforms enable AOT by default, so pass
+> `-DWAMR_BUILD_AOT=0`. This option automatically disables hardware-trap
+> boundary checks (`WAMR_DISABLE_HW_BOUND_CHECK`), including the check for the
+> native stack, and uses software bounds checks to enforce exact byte bounds.
+
+Memory limits, `memory.size`, `memory.grow`, and the C API page-count
+functions use the memory's declared page size. WAMR supports up to
+4,294,967,295 pages of 1 byte, subject to the allocator and the host limit.
+On a 32-bit host, a linear memory cannot exceed 4 GiB minus 64 KiB. A module
+that declares a larger initial size, or a larger maximum size for a shared
+memory, fails to instantiate. `memory.grow` beyond this size returns -1.
+
+A host-managed heap cannot be added to a memory with 1-byte pages. Set the
+host-managed heap size to zero for these modules, unless they export their own
+`malloc` and `free`. `wasm_instance_new` of the C API always requests a 32 KiB
+heap, so it loads these modules only if they export `malloc` and `free`. Use
+`wasm_instance_new_with_args` with a heap size of zero otherwise.
+
+C API hosts must use `wasm_memory_data_size` to get the size of a memory in
+bytes. `wasm_memory_size` returns a page count, so
+`wasm_memory_size(memory) * MEMORY_PAGE_SIZE` is wrong for 1-byte pages.
 
 ### **thread manager**
 

@@ -639,8 +639,11 @@ WASM_API_EXTERN own wasm_memory_t* wasm_memory_new(wasm_store_t*, const wasm_mem
 WASM_API_EXTERN own wasm_memorytype_t* wasm_memory_type(const wasm_memory_t*);
 
 WASM_API_EXTERN byte_t* wasm_memory_data(wasm_memory_t*);
+// The size of the memory in bytes. Do not compute it from wasm_memory_size()
+// and MEMORY_PAGE_SIZE: a memory with a custom page size can use 1-byte pages.
 WASM_API_EXTERN size_t wasm_memory_data_size(const wasm_memory_t*);
 
+// The size of the memory in pages of its own page size.
 WASM_API_EXTERN wasm_memory_pages_t wasm_memory_size(const wasm_memory_t*);
 WASM_API_EXTERN bool wasm_memory_grow(wasm_memory_t*, wasm_memory_pages_t delta);
 
