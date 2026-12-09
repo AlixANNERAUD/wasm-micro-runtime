@@ -576,7 +576,14 @@ The SIMDe library is pulled in automatically when both `WAMR_BUILD_SIMD` and `WA
 
 - **WAMR_BUILD_ALLOC_WITH_USAGE**=1/0, default to off.
 - **WAMR_BUILD_ALLOC_WITH_USER_DATA**=1/0, default to off.
-- **WAMR_BUILD_FIXED_LINEAR_MEMORY**=1/0, default to off. Requires `WAMR_BUILD_ALLOC_WITH_USAGE=1` and `WAMR_DISABLE_HW_BOUND_CHECK=1`. Reserves the configured maximum linear memory size once through `malloc_func(Alloc_For_LinearMemory, ...)` at instantiation, keeps the block address fixed across `memory.grow` without calling `realloc_func`, zeroes newly exposed pages on growth, and frees the reservation with `free_func` on deinstantiation. Modules must declare a memory maximum, or the host must cap the reservation with `wasm_runtime_instantiation_args_set_max_memory_pages`. Without either limit, instantiation fails.
+- **WAMR_BUILD_FIXED_LINEAR_MEMORY**=1/0, default to off. Requires `WAMR_BUILD_ALLOC_WITH_USAGE=1` and `WAMR_DISABLE_HW_BOUND_CHECK=1`. Reserves the maximum linear memory size once through `malloc_func(Alloc_For_LinearMemory, ...)` at instantiation. The block address stays fixed across `memory.grow`: the runtime does not call `realloc_func`, and it zeroes the newly exposed bytes. The runtime frees the reservation with `free_func` on deinstantiation.
+
+  The maximum comes from the memory type of the module or from `wasm_runtime_instantiation_args_set_max_memory_pages`. Instantiation fails when the module declares no maximum and the host sets no cap. Instantiation also fails when the reservation is larger than `UINT_MAX` bytes.
+
+  Two rules apply to the host cap:
+
+  - Host heap pages come on top of the cap. A module `(memory 1 4)` with a cap of 2 pages and a host-managed heap of 16 KiB reserves 3 pages (192 KiB), not 2. Set the host heap size to 0, or use a module that exports its own `malloc` and `free`, to keep the reservation at the cap. A memory with an initial size and a maximum of one page is the exception: the runtime appends the host heap to that page.
+  - The runtime ignores a cap below the initial size of the memory and logs a warning. The reservation is then the initial size.
 
 > [!NOTE]
 > With `Alloc_With_Allocator` selected, the runtime's own allocations go through `malloc_func`, `realloc_func` and `free_func`. `WAMR_BUILD_ALLOC_WITH_USER_DATA` only adds a `user_data` parameter to these callbacks.
