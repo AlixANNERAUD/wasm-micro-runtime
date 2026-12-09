@@ -429,9 +429,10 @@ memory_instantiate(WASMModuleInstance *module_inst, WASMModuleInstance *parent,
                     ((uint64)heap_size + num_bytes_per_page - 1)
                     / num_bytes_per_page;
                 if (heap_page_count > UINT32_MAX) {
-                    set_error_buf(error_buf, error_buf_size,
-                                  "failed to insert app heap into linear memory, "
-                                  "try using `--heap-size=0` option");
+                    set_error_buf(
+                        error_buf, error_buf_size,
+                        "failed to insert app heap into linear memory, "
+                        "try using `--heap-size=0` option");
                     return NULL;
                 }
                 inc_page_count = (uint32)heap_page_count;
