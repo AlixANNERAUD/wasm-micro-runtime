@@ -2140,8 +2140,12 @@ wasm_allocate_linear_memory(uint8 **data, bool is_shared_memory,
     bh_assert(*memory_data_size <= GET_MAX_LINEAR_MEMORY_SIZE(is_memory64));
 #if WASM_ENABLE_FIXED_LINEAR_MEMORY != 0
     /* The maximum size comes from the instance. Do not trust it. */
-    if (init_page_count > max_page_count)
+    if (init_page_count > max_page_count) {
+        LOG_WARNING("Initial page count %" PRIu64
+                    " exceeds maximum page count %" PRIu64 "\n",
+                    init_page_count, max_page_count);
         return BHT_ERROR;
+    }
     /* The allocation code below takes its size from *memory_data_size, so it
      * holds the reserved size until the block exists. */
     *memory_data_size = map_size;
