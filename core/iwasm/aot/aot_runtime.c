@@ -1101,15 +1101,16 @@ memory_instantiate(AOTModuleInstance *module_inst, AOTModuleInstance *parent,
             if (heap_size > 0)
                 heap_size -= 1 * BH_KB;
         }
-        init_page_count += inc_page_count;
-        if (init_page_count > default_max_pages) {
+        /* The page counts of a memory64 memory can be near UINT32_MAX, so
+           check the sums before they are computed. */
+        if (inc_page_count > default_max_pages - init_page_count) {
             set_error_buf(error_buf, error_buf_size,
                           "failed to insert app heap into linear memory, "
                           "try using `--heap-size=0` option");
             return NULL;
         }
-        /* The sum can exceed the range of uint32 for a memory64 maximum near
-           UINT32_MAX, so saturate it. */
+        init_page_count += inc_page_count;
+
         if (max_page_count > default_max_pages - inc_page_count)
             max_page_count = default_max_pages;
         else
