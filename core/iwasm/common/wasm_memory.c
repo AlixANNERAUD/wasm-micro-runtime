@@ -1693,6 +1693,8 @@ wasm_enlarge_memory_internal(WASMModuleInstanceCommon *module,
 
 #ifdef OS_ENABLE_HW_BOUND_CHECK
     full_size_mmaped = true;
+#elif defined(WASM_ENABLE_FIXED_LINEAR_MEMORY)
+    full_size_mmaped = true;
 #elif WASM_ENABLE_SHARED_MEMORY != 0
     full_size_mmaped = shared_memory_is_shared(memory);
 #else
@@ -1757,6 +1759,21 @@ wasm_enlarge_memory_internal(WASMModuleInstanceCommon *module,
 #endif
 
 #if WASM_MEM_ALLOC_WITH_USAGE != 0
+#if defined(WASM_ENABLE_FIXED_LINEAR_MEMORY)
+    (void)full_size_mmaped;
+    (void)memory_data_old;
+    (void)memory_data_new;
+    (void)heap_data_old;
+    (void)heap_size;
+    if (!memory->memory_data) {
+        ret = false;
+        goto return_func;
+    }
+    /* The maximum size was reserved at instantiation, so keep the block and
+     * zero only the newly exposed guest bytes. */
+    memset(memory->memory_data + total_size_old, 0,
+           (size_t)(total_size_new - total_size_old));
+#else
     if (!(memory_data_new =
               realloc_func(Alloc_For_LinearMemory, full_size_mmaped,
 #if WASM_MEM_ALLOC_WITH_USER_DATA != 0
@@ -1778,6 +1795,7 @@ wasm_enlarge_memory_internal(WASMModuleInstanceCommon *module,
     memory->heap_data = memory_data_new + (heap_data_old - memory_data_old);
     memory->heap_data_end = memory->heap_data + heap_size;
     memory->memory_data = memory_data_new;
+#endif
 #else
     if (full_size_mmaped) {
         uint64 protect_start = total_size_old, protect_end = total_size_new;
