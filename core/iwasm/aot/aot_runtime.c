@@ -1004,6 +1004,15 @@ memory_instantiate(AOTModuleInstance *module_inst, AOTModuleInstance *parent,
     }
 #endif
 
+#if WASM_ENABLE_FIXED_LINEAR_MEMORY != 0
+    if (!(memory->flags & MAX_PAGE_COUNT_FLAG) && max_memory_pages == 0) {
+        set_error_buf(error_buf, error_buf_size,
+                      "fixed linear memory needs a declared maximum or "
+                      "max_memory_pages");
+        return NULL;
+    }
+#endif
+
 #if WASM_ENABLE_MEMORY64 != 0
     if (is_memory64) {
         default_max_pages = DEFAULT_MEM64_MAX_PAGES;

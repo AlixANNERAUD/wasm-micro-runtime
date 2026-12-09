@@ -276,8 +276,9 @@ static WASMMemoryInstance *
 memory_instantiate(WASMModuleInstance *module_inst, WASMModuleInstance *parent,
                    WASMMemoryInstance *memory, uint32 memory_idx,
                    uint32 num_bytes_per_page, uint32 init_page_count,
-                   uint32 max_page_count, uint32 heap_size, uint32 flags,
-                   char *error_buf, uint32 error_buf_size)
+                   uint32 max_page_count, uint32 max_memory_pages,
+                   uint32 heap_size, uint32 flags, char *error_buf,
+                   uint32 error_buf_size)
 {
     WASMModule *module = module_inst->module;
     uint32 inc_page_count, global_idx, default_max_page;
@@ -303,6 +304,17 @@ memory_instantiate(WASMModuleInstance *module_inst, WASMModuleInstance *parent,
     (void)memory_idx;
     (void)flags;
 #endif /* end of WASM_ENABLE_SHARED_MEMORY */
+
+#if WASM_ENABLE_FIXED_LINEAR_MEMORY != 0
+    if (!(flags & MAX_PAGE_COUNT_FLAG) && max_memory_pages == 0) {
+        set_error_buf(error_buf, error_buf_size,
+                      "fixed linear memory needs a declared maximum or "
+                      "max_memory_pages");
+        return NULL;
+    }
+#else
+    (void)max_memory_pages;
+#endif
 
 #if WASM_ENABLE_MEMORY64 != 0
     if (flags & MEMORY64_FLAG) {
@@ -554,7 +566,8 @@ memories_instantiate(const WASMModule *module, WASMModuleInstance *module_inst,
             if (!(memories[mem_index] = memory_instantiate(
                       module_inst, parent, memory, mem_index,
                       num_bytes_per_page, init_page_count, max_page_count,
-                      actual_heap_size, flags, error_buf, error_buf_size))) {
+                      max_memory_pages, actual_heap_size, flags, error_buf,
+                      error_buf_size))) {
                 memories_deinstantiate(module_inst, memories, memory_count);
                 return NULL;
             }
@@ -571,8 +584,8 @@ memories_instantiate(const WASMModule *module, WASMModuleInstance *module_inst,
                   module_inst, parent, memory, mem_index,
                   module->memories[i].num_bytes_per_page,
                   module->memories[i].init_page_count, max_page_count,
-                  heap_size, module->memories[i].flags, error_buf,
-                  error_buf_size))) {
+                  max_memory_pages, heap_size, module->memories[i].flags,
+                  error_buf, error_buf_size))) {
             memories_deinstantiate(module_inst, memories, memory_count);
             return NULL;
         }

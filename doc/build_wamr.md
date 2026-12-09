@@ -576,7 +576,7 @@ The SIMDe library is pulled in automatically when both `WAMR_BUILD_SIMD` and `WA
 
 - **WAMR_BUILD_ALLOC_WITH_USAGE**=1/0, default to off.
 - **WAMR_BUILD_ALLOC_WITH_USER_DATA**=1/0, default to off.
-- **WAMR_BUILD_FIXED_LINEAR_MEMORY**=1/0, default to off. Requires `WAMR_BUILD_ALLOC_WITH_USAGE=1` and `WAMR_DISABLE_HW_BOUND_CHECK=1`. Reserves the configured maximum linear memory size once through `malloc_func(Alloc_For_LinearMemory, ...)` at instantiation, keeps the block address fixed across `memory.grow` without calling `realloc_func`, zeroes newly exposed pages on growth, and frees the reservation with `free_func` on deinstantiation.
+- **WAMR_BUILD_FIXED_LINEAR_MEMORY**=1/0, default to off. Requires `WAMR_BUILD_ALLOC_WITH_USAGE=1` and `WAMR_DISABLE_HW_BOUND_CHECK=1`. Reserves the configured maximum linear memory size once through `malloc_func(Alloc_For_LinearMemory, ...)` at instantiation, keeps the block address fixed across `memory.grow` without calling `realloc_func`, zeroes newly exposed pages on growth, and frees the reservation with `free_func` on deinstantiation. Modules must declare a memory maximum, or the host must cap the reservation with `wasm_runtime_instantiation_args_set_max_memory_pages`. Without either limit, instantiation fails.
 
 > [!NOTE]
 > With `Alloc_With_Allocator` selected, the runtime's own allocations go through `malloc_func`, `realloc_func` and `free_func`. `WAMR_BUILD_ALLOC_WITH_USER_DATA` only adds a `user_data` parameter to these callbacks.
