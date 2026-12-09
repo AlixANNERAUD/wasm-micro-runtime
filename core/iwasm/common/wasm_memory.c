@@ -9,11 +9,7 @@
 #include "mem_alloc.h"
 #include "wasm_memory.h"
 
-#if WASM_ENABLE_FIXED_LINEAR_MEMORY != 0 \
-    && (WASM_MEM_ALLOC_WITH_USAGE == 0 || defined(OS_ENABLE_HW_BOUND_CHECK))
-#error \
-    "WASM_ENABLE_FIXED_LINEAR_MEMORY requires WASM_MEM_ALLOC_WITH_USAGE and software bounds checks"
-#endif
+#include <limits.h>
 
 #if WASM_ENABLE_SHARED_MEMORY != 0
 #include "../common/wasm_shared_memory.h"
@@ -21,6 +17,12 @@
 
 #if WASM_ENABLE_THREAD_MGR != 0
 #include "../libraries/thread-mgr/thread_manager.h"
+#endif
+
+#if WASM_ENABLE_FIXED_LINEAR_MEMORY != 0 \
+    && (WASM_MEM_ALLOC_WITH_USAGE == 0 || defined(OS_ENABLE_HW_BOUND_CHECK))
+#error \
+    "WASM_ENABLE_FIXED_LINEAR_MEMORY requires WASM_MEM_ALLOC_WITH_USAGE and software bounds checks"
 #endif
 
 typedef enum Memory_Mode {
@@ -1595,6 +1597,21 @@ wasm_runtime_set_mem_bound_check_bytes(WASMMemoryInstance *memory,
 #endif
 }
 
+#if WASM_MEM_ALLOC_WITH_USAGE != 0
+/* The usage allocator callbacks take the size as an unsigned int. */
+static bool
+check_usage_alloc_size(uint64 size)
+{
+    if (size > (uint64)UINT_MAX) {
+        LOG_WARNING("Linear memory size %" PRIu64
+                    " exceeds allocator limit %u\n",
+                    size, UINT_MAX);
+        return false;
+    }
+    return true;
+}
+#endif
+
 static void
 wasm_munmap_linear_memory(void *mapped_mem, uint64 commit_size, uint64 map_size)
 {
@@ -1699,8 +1716,6 @@ wasm_enlarge_memory_internal(WASMModuleInstanceCommon *module,
 
 #ifdef OS_ENABLE_HW_BOUND_CHECK
     full_size_mmaped = true;
-#elif WASM_ENABLE_FIXED_LINEAR_MEMORY != 0
-    full_size_mmaped = true;
 #elif WASM_ENABLE_SHARED_MEMORY != 0
     full_size_mmaped = shared_memory_is_shared(memory);
 #else
@@ -1764,28 +1779,29 @@ wasm_enlarge_memory_internal(WASMModuleInstanceCommon *module,
     }
 #endif
 
-#if WASM_MEM_ALLOC_WITH_USAGE != 0
 #if WASM_ENABLE_FIXED_LINEAR_MEMORY != 0
-    (void)full_size_mmaped;
-    (void)memory_data_old;
-    (void)memory_data_new;
-    (void)heap_data_old;
-    (void)heap_size;
+    /* The maximum size was reserved at instantiation. Keep the block and zero
+     * only the newly exposed guest bytes. Do not call the allocator. */
     if (!memory->memory_data) {
         ret = false;
         goto return_func;
     }
-    /* The maximum size was reserved at instantiation, so keep the block and
-     * zero only the newly exposed guest bytes. */
     memset(memory->memory_data + total_size_old, 0,
            (size_t)(total_size_new - total_size_old));
-#else
+    goto memory_enlarged;
+#endif
+
+#if WASM_MEM_ALLOC_WITH_USAGE != 0
+    if (!check_usage_alloc_size(total_size_new)) {
+        ret = false;
+        goto return_func;
+    }
     if (!(memory_data_new =
               realloc_func(Alloc_For_LinearMemory, full_size_mmaped,
 #if WASM_MEM_ALLOC_WITH_USER_DATA != 0
                            allocator_user_data,
 #endif
-                           memory_data_old, total_size_new))) {
+                           memory_data_old, (unsigned int)total_size_new))) {
         ret = false;
         goto return_func;
     }
@@ -1801,7 +1817,6 @@ wasm_enlarge_memory_internal(WASMModuleInstanceCommon *module,
     memory->heap_data = memory_data_new + (heap_data_old - memory_data_old);
     memory->heap_data_end = memory->heap_data + heap_size;
     memory->memory_data = memory_data_new;
-#endif
 #else
     if (full_size_mmaped) {
         uint64 protect_start = total_size_old, protect_end = total_size_new;
@@ -1873,6 +1888,9 @@ wasm_enlarge_memory_internal(WASMModuleInstanceCommon *module,
     }
 #endif /* end of WASM_MEM_ALLOC_WITH_USAGE */
 
+#if WASM_ENABLE_FIXED_LINEAR_MEMORY != 0
+memory_enlarged:
+#endif
     /*
      * AOT compiler assumes at least 8 byte alignment.
      * see aot_check_memory_overflow.
@@ -2158,8 +2176,12 @@ wasm_allocate_linear_memory(uint8 **data, bool is_shared_memory,
 
     bh_assert(*memory_data_size <= GET_MAX_LINEAR_MEMORY_SIZE(is_memory64));
 #if WASM_ENABLE_FIXED_LINEAR_MEMORY != 0
-    if (map_size > UINT_MAX)
+    /* The maximum size comes from the instance. Do not trust it. */
+    if (init_page_count > max_page_count)
         return BHT_ERROR;
+    /* The allocation code below takes its size from *memory_data_size, so it
+     * holds the reserved size until the block exists. */
+    *memory_data_size = map_size;
 #else
     page_size = os_getpagesize();
     commit_size = align_as_and_cast(*memory_data_size, page_size);
@@ -2179,16 +2201,14 @@ wasm_allocate_linear_memory(uint8 **data, bool is_shared_memory,
         }
 #endif
         (void)wasm_mmap_linear_memory;
+        if (!check_usage_alloc_size(*memory_data_size)) {
+            return BHT_ERROR;
+        }
         if (!(*data = malloc_func(Alloc_For_LinearMemory,
 #if WASM_MEM_ALLOC_WITH_USER_DATA != 0
                                   allocator_user_data,
 #endif
-#if WASM_ENABLE_FIXED_LINEAR_MEMORY != 0
-                                  (unsigned int)map_size
-#else
-                                  *memory_data_size
-#endif
-                                  ))) {
+                                  (unsigned int)*memory_data_size))) {
             return BHT_ERROR;
         }
 #else
@@ -2197,6 +2217,11 @@ wasm_allocate_linear_memory(uint8 **data, bool is_shared_memory,
         }
 #endif
     }
+
+#if WASM_ENABLE_FIXED_LINEAR_MEMORY != 0
+    /* The guest sees only the initial bytes of the reserved block. */
+    *memory_data_size = init_page_count * num_bytes_per_page;
+#endif
 
     /*
      * AOT compiler assumes at least 8 byte alignment.
