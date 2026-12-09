@@ -67,7 +67,8 @@ class Memory64HeapPageWrapTest : public testing::Test
         wasm_runtime_destroy();
     }
 
-    bool load_and_instantiate(const std::vector<uint8_t> &bytes)
+    bool load_and_instantiate(const std::vector<uint8_t> &bytes,
+                              uint32_t heap_size = kHostHeapSize)
     {
         binary = bytes;
         module = wasm_runtime_load(binary.data(),
@@ -76,7 +77,7 @@ class Memory64HeapPageWrapTest : public testing::Test
         if (!module)
             return false;
 
-        instance = wasm_runtime_instantiate(module, 8192, kHostHeapSize, error,
+        instance = wasm_runtime_instantiate(module, 8192, heap_size, error,
                                             sizeof(error));
         if (!instance)
             return false;
@@ -98,6 +99,18 @@ class Memory64HeapPageWrapTest : public testing::Test
 TEST_F(Memory64HeapPageWrapTest, initial_page_count_does_not_wrap)
 {
     EXPECT_FALSE(load_and_instantiate(large_initial_module));
+    EXPECT_NE(std::string(error).find("failed to insert app heap"),
+              std::string::npos)
+        << error;
+}
+
+/* A host heap size near UINT32_MAX wraps the 32-bit sum
+   heap_size + num_bytes_per_page - 1. The page increment became 0 and the
+   host heap was dropped silently. The sum is computed in 64 bits, so the
+   runtime now sees the real increment and refuses the host heap. */
+TEST_F(Memory64HeapPageWrapTest, huge_host_heap_size_does_not_wrap)
+{
+    EXPECT_FALSE(load_and_instantiate(large_initial_module, 0xFFFFFFF0u));
     EXPECT_NE(std::string(error).find("failed to insert app heap"),
               std::string::npos)
         << error;
