@@ -177,7 +177,7 @@ bounded_module_with_limits(uint8_t minimum, uint8_t maximum)
     return binary;
 }
 
-#ifdef WASM_ENABLE_MEMORY64
+#if WASM_ENABLE_MEMORY64 != 0
 /*
  * The function that calls memory.grow keeps the runtime from shrinking the
  * maximum of the memory to its initial size.
@@ -572,7 +572,7 @@ TEST_F(FixedLinearMemoryTest, cap_below_initial_size_is_ignored)
     EXPECT_EQ(value, UINT32_MAX);
 }
 
-#ifdef WASM_ENABLE_MEMORY64
+#if WASM_ENABLE_MEMORY64 != 0
 /* The memory64 maximum 0xffffffff plus the host heap pages does not fit in 32
    bits. The sum must not wrap to a small value: the reservation would be
    smaller than the initial size and the host heap setup would write outside the
