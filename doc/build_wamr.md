@@ -613,10 +613,11 @@ The SIMDe library is pulled in automatically when both `WAMR_BUILD_SIMD` and `WA
 
   The maximum comes from the memory type of the module or from `wasm_runtime_instantiation_args_set_max_memory_pages`. Instantiation fails when the module declares no maximum and the host sets no cap. Instantiation also fails when the reservation is larger than `UINT_MAX` bytes.
 
-  Two rules apply to the host cap:
+  Three rules apply to the host cap:
 
   - Host heap pages come on top of the cap. A module `(memory 1 4)` with a cap of 2 pages and a host-managed heap of 16 KiB reserves 3 pages (192 KiB), not 2. Set the host heap size to 0, or use a module that exports its own `malloc` and `free`, to keep the reservation at the cap. A memory with an initial size and a maximum of one page is the exception: the runtime appends the host heap to that page.
   - The runtime ignores a cap below the initial size of the memory and logs a warning. The reservation is then the initial size.
+  - With 1-byte pages (`WAMR_BUILD_CUSTOM_PAGE_SIZES`), the cap counts bytes, not 64 KiB pages. A host heap cannot be added to a memory with 1-byte pages.
 
 > [!NOTE]
 > With `Alloc_With_Allocator` selected, the runtime's own allocations go through `malloc_func`, `realloc_func` and `free_func`. `WAMR_BUILD_ALLOC_WITH_USER_DATA` only adds a `user_data` parameter to these callbacks.
