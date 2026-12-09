@@ -124,6 +124,7 @@ message(STATUS "Unit test runtime mode: ${_unit_test_run_mode}")
 unset(_unit_test_run_mode)
 
 add_subdirectory(exception-handling)
+add_subdirectory(fixed-linear-memory)
 add_subdirectory(gc)
 add_subdirectory(instruction-metering)
 add_subdirectory(interpreter)
