@@ -51,9 +51,29 @@ check_memory64_flags_consistency(WASMModule *module, char *error_buf,
 #endif
 
 bool
-wasm_memory_check_flags(const uint8 mem_flag, char *error_buf,
+wasm_memory_check_flags(const uint32 mem_flag, char *error_buf,
                         uint32 error_buf_size, bool is_aot)
 {
+    uint32 allowed_flags =
+        MAX_PAGE_COUNT_FLAG | SHARED_MEMORY_FLAG | MEMORY64_FLAG;
+
+    if (mem_flag & CUSTOM_PAGE_SIZE_FLAG) {
+#if WASM_ENABLE_CUSTOM_PAGE_SIZES != 0 && WASM_ENABLE_MINI_LOADER == 0 \
+    && WASM_ENABLE_FAST_JIT == 0 && WASM_ENABLE_JIT == 0               \
+    && WASM_ENABLE_WAMR_COMPILER == 0 && !defined(OS_ENABLE_HW_BOUND_CHECK)
+        if (!is_aot)
+            allowed_flags |= CUSTOM_PAGE_SIZE_FLAG;
+#endif
+        if (!(allowed_flags & CUSTOM_PAGE_SIZE_FLAG)) {
+            wasm_loader_set_error_buf(
+                error_buf, error_buf_size,
+                "invalid limits flags: custom page sizes require "
+                "WAMR_BUILD_CUSTOM_PAGE_SIZES and the full interpreter",
+                is_aot);
+            return false;
+        }
+    }
+
     /* Check whether certain features indicated by mem_flag are enabled in
      * runtime */
     if (mem_flag > MAX_PAGE_COUNT_FLAG) {
@@ -76,7 +96,7 @@ wasm_memory_check_flags(const uint8 mem_flag, char *error_buf,
 #endif
     }
 
-    if (mem_flag > MAX_PAGE_COUNT_FLAG + SHARED_MEMORY_FLAG + MEMORY64_FLAG) {
+    if (mem_flag & ~allowed_flags) {
         wasm_loader_set_error_buf(error_buf, error_buf_size,
                                   "invalid limits flags", is_aot);
         return false;

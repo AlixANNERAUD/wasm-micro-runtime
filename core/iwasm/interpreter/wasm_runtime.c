@@ -276,8 +276,9 @@ static WASMMemoryInstance *
 memory_instantiate(WASMModuleInstance *module_inst, WASMModuleInstance *parent,
                    WASMMemoryInstance *memory, uint32 memory_idx,
                    uint32 num_bytes_per_page, uint32 init_page_count,
-                   uint32 max_page_count, uint32 heap_size, uint32 flags,
-                   char *error_buf, uint32 error_buf_size)
+                   uint32 max_page_count, uint32 max_memory_pages,
+                   uint32 heap_size, uint32 flags, char *error_buf,
+                   uint32 error_buf_size)
 {
     WASMModule *module = module_inst->module;
     uint32 inc_page_count, global_idx, default_max_page;
@@ -304,6 +305,17 @@ memory_instantiate(WASMModuleInstance *module_inst, WASMModuleInstance *parent,
     (void)flags;
 #endif /* end of WASM_ENABLE_SHARED_MEMORY */
 
+#if WASM_ENABLE_FIXED_LINEAR_MEMORY != 0
+    if (!(flags & MAX_PAGE_COUNT_FLAG) && max_memory_pages == 0) {
+        set_error_buf(error_buf, error_buf_size,
+                      "fixed linear memory needs a declared maximum or "
+                      "max_memory_pages");
+        return NULL;
+    }
+#else
+    (void)max_memory_pages;
+#endif
+
 #if WASM_ENABLE_MEMORY64 != 0
     if (flags & MEMORY64_FLAG) {
         memory->is_memory64 = 1;
@@ -320,6 +332,16 @@ memory_instantiate(WASMModuleInstance *module_inst, WASMModuleInstance *parent,
                by wasm app to allocate/free memory instead */
             heap_size = 0;
         }
+
+#if WASM_ENABLE_CUSTOM_PAGE_SIZES != 0
+        /* A host-managed heap needs pages that it can be appended to */
+        if (heap_size > 0 && num_bytes_per_page == 1) {
+            set_error_buf(
+                error_buf, error_buf_size,
+                "1-byte pages require a guest allocator or --heap-size=0");
+            return NULL;
+        }
+#endif
 
         /* If initial memory is the largest size allowed, disallowing insert
          * host managed heap */
@@ -406,7 +428,6 @@ memory_instantiate(WASMModuleInstance *module_inst, WASMModuleInstance *parent,
                     heap_size -= 1 * BH_KB;
             }
             init_page_count += inc_page_count;
-            max_page_count += inc_page_count;
             if (init_page_count > default_max_page) {
                 set_error_buf(error_buf, error_buf_size,
                               "failed to insert app heap into linear memory, "
@@ -414,8 +435,12 @@ memory_instantiate(WASMModuleInstance *module_inst, WASMModuleInstance *parent,
                 return NULL;
             }
 
-            if (max_page_count > default_max_page)
+            /* The sum can exceed the range of uint32 for a memory64 maximum
+               near UINT32_MAX, so saturate it. */
+            if (max_page_count > default_max_page - inc_page_count)
                 max_page_count = default_max_page;
+            else
+                max_page_count += inc_page_count;
         }
     }
 
@@ -448,11 +473,11 @@ memory_instantiate(WASMModuleInstance *module_inst, WASMModuleInstance *parent,
     memory->cur_page_count = init_page_count;
     memory->max_page_count = max_page_count;
     memory->memory_data_size = memory_data_size;
+    memory->memory_data_end = memory->memory_data + memory_data_size;
 
     if (memory_idx == 0) {
         memory->heap_data = memory->memory_data + heap_offset;
         memory->heap_data_end = memory->heap_data + heap_size;
-        memory->memory_data_end = memory->memory_data + memory_data_size;
     }
 
     /* Initialize heap */
@@ -554,7 +579,8 @@ memories_instantiate(const WASMModule *module, WASMModuleInstance *module_inst,
             if (!(memories[mem_index] = memory_instantiate(
                       module_inst, parent, memory, mem_index,
                       num_bytes_per_page, init_page_count, max_page_count,
-                      actual_heap_size, flags, error_buf, error_buf_size))) {
+                      max_memory_pages, actual_heap_size, flags, error_buf,
+                      error_buf_size))) {
                 memories_deinstantiate(module_inst, memories, memory_count);
                 return NULL;
             }
@@ -571,8 +597,8 @@ memories_instantiate(const WASMModule *module, WASMModuleInstance *module_inst,
                   module_inst, parent, memory, mem_index,
                   module->memories[i].num_bytes_per_page,
                   module->memories[i].init_page_count, max_page_count,
-                  heap_size, module->memories[i].flags, error_buf,
-                  error_buf_size))) {
+                  max_memory_pages, heap_size, module->memories[i].flags,
+                  error_buf, error_buf_size))) {
             memories_deinstantiate(module_inst, memories, memory_count);
             return NULL;
         }

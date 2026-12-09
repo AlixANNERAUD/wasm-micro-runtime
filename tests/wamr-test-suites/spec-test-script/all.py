@@ -178,7 +178,8 @@ def test_case(
     qemu_flag=False,
     qemu_firmware="",
     log="",
-    no_pty=False
+    no_pty=False,
+    custom_page_sizes_flag=False,
 ):
     CMD = [sys.executable, "runtest.py"]
     CMD.append("--wast2wasm")
@@ -238,6 +239,9 @@ def test_case(
 
     if multi_memory_flag:
         CMD.append("--multi-memory")
+
+    if custom_page_sizes_flag:
+        CMD.append("--custom-page-sizes")
 
     if log != "":
         CMD.append("--log-dir")
@@ -316,6 +320,7 @@ def test_suite(
     qemu_firmware="",
     log="",
     no_pty=False,
+    custom_page_sizes_flag=False,
 ):
     suite_path = pathlib.Path(SPEC_TEST_DIR).resolve()
     if not suite_path.exists():
@@ -397,6 +402,7 @@ def test_suite(
                         qemu_firmware,
                         log,
                         no_pty,
+                        custom_page_sizes_flag,
                     ],
                 )
 
@@ -441,6 +447,7 @@ def test_suite(
                     qemu_firmware,
                     log,
                     no_pty,
+                    custom_page_sizes_flag,
                 )
                 successful_case += 1
             except Exception as e:
@@ -596,6 +603,13 @@ def main():
         nargs="*",
         help=f"Specify all wanted cases. If not the script will go through all cases under {SPEC_TEST_DIR}",
     )
+    parser.add_argument(
+        "--custom-page-sizes",
+        action="store_true",
+        default=False,
+        dest="custom_page_sizes_flag",
+        help="Running with custom page sizes feature",
+    )
     parser.add_argument('--no-pty', action='store_true',
         help="Use direct pipes instead of pseudo-tty")
 
@@ -640,7 +654,8 @@ def main():
             options.qemu_flag,
             options.qemu_firmware,
             options.log,
-            options.no_pty
+            options.no_pty,
+            options.custom_page_sizes_flag,
         )
         end = time.time_ns()
         print(
@@ -670,6 +685,7 @@ def main():
                     options.qemu_firmware,
                     options.log,
                     options.no_pty,
+                    options.custom_page_sizes_flag,
                 )
             else:
                 ret = True

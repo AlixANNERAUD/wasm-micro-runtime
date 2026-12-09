@@ -60,6 +60,10 @@ endfunction()
 # expression, so a literal '+' is written "\\+"; everything else in these
 # messages is literal.
 set(UNSUPPORTED_FEATURE_TESTS
+  "custom_page_sizes_aot|Unsupported build configuration: CUSTOM_PAGE_SIZES \\+ AOT|-DWAMR_BUILD_CUSTOM_PAGE_SIZES=1 -DWAMR_BUILD_AOT=1"
+  "custom_page_sizes_fast_jit|Unsupported build configuration: CUSTOM_PAGE_SIZES \\+ FAST_JIT|-DWAMR_BUILD_CUSTOM_PAGE_SIZES=1 -DWAMR_BUILD_FAST_JIT=1"
+  # LLVM JIT implies AOT, and the AOT check comes first.
+  "custom_page_sizes_llvm_jit|Unsupported build configuration: CUSTOM_PAGE_SIZES \\+ AOT|-DWAMR_BUILD_CUSTOM_PAGE_SIZES=1 -DWAMR_BUILD_JIT=1"
   "exce_handling_aot|Unsupported build configuration: EXCE_HANDLING \\+ AOT|-DWAMR_BUILD_EXCE_HANDLING=1 -DWAMR_BUILD_AOT=1"
   "exce_handling_fast_interp|Unsupported build configuration: EXCE_HANDLING \\+ FAST_INTERP|-DWAMR_BUILD_EXCE_HANDLING=1 -DWAMR_BUILD_INTERP=1 -DWAMR_BUILD_FAST_INTERP=1"
   "exce_handling_fast_jit|Unsupported build configuration: EXCE_HANDLING \\+ FAST_JIT|-DWAMR_BUILD_EXCE_HANDLING=1 -DWAMR_BUILD_FAST_JIT=1"

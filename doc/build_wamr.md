@@ -72,6 +72,7 @@ The same rule applies to the `product-mini` platform files and to the top-level 
 | [WAMR_BUILD_BULK_MEMORY](#bulk-memory-feature)                                                           | bulk memory                          |
 | [WAMR_BUILD_COPY_CALL_STACK](#copy-call-stack)                                                           | copy call stack                      |
 | [WAMR_BUILD_CUSTOM_NAME_SECTION](#name-section)                                                          | name section                         |
+| [WAMR_BUILD_CUSTOM_PAGE_SIZES](#custom-page-sizes)                                                       | custom page sizes                    |
 | [WAMR_BUILD_DEBUG_AOT](#source-debugging-features)                                                       | debug AoT                            |
 | [WAMR_BUILD_DEBUG_INTERP](#source-debugging-features)                                                    | debug interpreter                    |
 | [WAMR_BUILD_DUMP_CALL_STACK](#dump-call-stack-feature)                                                   | dump call stack                      |
@@ -81,6 +82,7 @@ The same rule applies to the `product-mini` platform files and to the top-level 
 | [WAMR_BUILD_FAST_INTERP](#configure-interpreters)                                                        | fast interpreter                     |
 | [WAMR_BUILD_FAST_JIT](#configure-fast-jit)                                                               | fast JIT                             |
 | [WAMR_BUILD_FAST_JIT_DUMP](#configure-fast-jit)                                                          | fast JIT dump                        |
+| [WAMR_BUILD_FIXED_LINEAR_MEMORY](#user-defined-linear-memory-allocator)                                  | Fixed linear memory reservation      |
 | [WAMR_BUILD_GC](#garbage-collection)                                                                     | garbage collection                   |
 | [WAMR_BUILD_GC_HEAP_VERIFY](#garbage-collection)                                                         | garbage collection heap verification |
 | [WAMR_BUILD_GC_HEAP_SIZE_DEFAULT](garbage-collection)                                                    | default garbage collection heap size |
@@ -294,6 +296,38 @@ Use fast jit as the first tier and LLVM JIT as the second tier.
 
 > [!WARNING]
 > Supported only in classic interpreter mode and AOT mode. It requires a 64-bit target (the build configuration errors out otherwise) and automatically disables hardware-trap boundary checks (`WAMR_DISABLE_HW_BOUND_CHECK`).
+
+### **custom page sizes**
+
+- **WAMR_BUILD_CUSTOM_PAGE_SIZES**=1/0, default to off.
+
+Enable this option to load WebAssembly memories with an explicit page size
+of 1 byte or 64 KiB.
+
+> [!WARNING]
+> Supported only in the classic and fast interpreters, with the full loader.
+> The build configuration errors out if you enable AOT, fast JIT or LLVM JIT
+> too. Several `product-mini` platforms enable AOT by default, so pass
+> `-DWAMR_BUILD_AOT=0`. This option automatically disables hardware-trap
+> boundary checks (`WAMR_DISABLE_HW_BOUND_CHECK`), including the check for the
+> native stack, and uses software bounds checks to enforce exact byte bounds.
+
+Memory limits, `memory.size`, `memory.grow`, and the C API page-count
+functions use the memory's declared page size. WAMR supports up to
+4,294,967,295 pages of 1 byte, subject to the allocator and the host limit.
+On a 32-bit host, a linear memory cannot exceed 4 GiB minus 64 KiB. A module
+that declares a larger initial size, or a larger maximum size for a shared
+memory, fails to instantiate. `memory.grow` beyond this size returns -1.
+
+A host-managed heap cannot be added to a memory with 1-byte pages. Set the
+host-managed heap size to zero for these modules, unless they export their own
+`malloc` and `free`. `wasm_instance_new` of the C API always requests a 32 KiB
+heap, so it loads these modules only if they export `malloc` and `free`. Use
+`wasm_instance_new_with_args` with a heap size of zero otherwise.
+
+C API hosts must use `wasm_memory_data_size` to get the size of a memory in
+bytes. `wasm_memory_size` returns a page count, so
+`wasm_memory_size(memory) * MEMORY_PAGE_SIZE` is wrong for 1-byte pages.
 
 ### **thread manager**
 
@@ -575,6 +609,15 @@ The SIMDe library is pulled in automatically when both `WAMR_BUILD_SIMD` and `WA
 
 - **WAMR_BUILD_ALLOC_WITH_USAGE**=1/0, default to off.
 - **WAMR_BUILD_ALLOC_WITH_USER_DATA**=1/0, default to off.
+- **WAMR_BUILD_FIXED_LINEAR_MEMORY**=1/0, default to off. Requires `WAMR_BUILD_ALLOC_WITH_USAGE=1` and `WAMR_DISABLE_HW_BOUND_CHECK=1`. Reserves the maximum linear memory size once through `malloc_func(Alloc_For_LinearMemory, ...)` at instantiation. The block address stays fixed across `memory.grow`: the runtime does not call `realloc_func`, and it zeroes the newly exposed bytes. The runtime frees the reservation with `free_func` on deinstantiation.
+
+  The maximum comes from the memory type of the module or from `wasm_runtime_instantiation_args_set_max_memory_pages`. Instantiation fails when the module declares no maximum and the host sets no cap. Instantiation also fails when the reservation is larger than `UINT_MAX` bytes.
+
+  Three rules apply to the host cap:
+
+  - Host heap pages come on top of the cap. A module `(memory 1 4)` with a cap of 2 pages and a host-managed heap of 16 KiB reserves 3 pages (192 KiB), not 2. Set the host heap size to 0, or use a module that exports its own `malloc` and `free`, to keep the reservation at the cap. A memory with an initial size and a maximum of one page is the exception: the runtime appends the host heap to that page.
+  - The runtime ignores a cap below the initial size of the memory and logs a warning. The reservation is then the initial size.
+  - With 1-byte pages (`WAMR_BUILD_CUSTOM_PAGE_SIZES`), the cap counts bytes, not 64 KiB pages. A host heap cannot be added to a memory with 1-byte pages.
 
 > [!NOTE]
 > With `Alloc_With_Allocator` selected, the runtime's own allocations go through `malloc_func`, `realloc_func` and `free_func`. `WAMR_BUILD_ALLOC_WITH_USER_DATA` only adds a `user_data` parameter to these callbacks.

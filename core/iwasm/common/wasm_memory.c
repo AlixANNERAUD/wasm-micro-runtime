@@ -9,12 +9,20 @@
 #include "mem_alloc.h"
 #include "wasm_memory.h"
 
+#include <limits.h>
+
 #if WASM_ENABLE_SHARED_MEMORY != 0
 #include "../common/wasm_shared_memory.h"
 #endif
 
 #if WASM_ENABLE_THREAD_MGR != 0
 #include "../libraries/thread-mgr/thread_manager.h"
+#endif
+
+#if WASM_ENABLE_FIXED_LINEAR_MEMORY != 0 \
+    && (WASM_MEM_ALLOC_WITH_USAGE == 0 || defined(OS_ENABLE_HW_BOUND_CHECK))
+#error \
+    "WASM_ENABLE_FIXED_LINEAR_MEMORY requires WASM_MEM_ALLOC_WITH_USAGE and software bounds checks"
 #endif
 
 typedef enum Memory_Mode {
@@ -1589,6 +1597,21 @@ wasm_runtime_set_mem_bound_check_bytes(WASMMemoryInstance *memory,
 #endif
 }
 
+#if WASM_MEM_ALLOC_WITH_USAGE != 0
+/* The usage allocator callbacks take the size as an unsigned int. */
+static bool
+check_usage_alloc_size(uint64 size)
+{
+    if (size > (uint64)UINT_MAX) {
+        LOG_WARNING("Linear memory size %" PRIu64
+                    " exceeds allocator limit %u\n",
+                    size, UINT_MAX);
+        return false;
+    }
+    return true;
+}
+#endif
+
 static void
 wasm_munmap_linear_memory(void *mapped_mem, uint64 commit_size, uint64 map_size)
 {
@@ -1600,6 +1623,28 @@ wasm_munmap_linear_memory(void *mapped_mem, uint64 commit_size, uint64 map_size)
     os_munmap(mapped_mem, map_size);
 }
 
+#if UINTPTR_MAX == UINT32_MAX
+/*
+ * Largest linear memory allocation on a 32-bit host. Several platform
+ * os_mmap implementations add an allocator header to the size, or round it up
+ * to a host page, in a 32-bit size_t. The 64 KiB margin keeps these sums
+ * below 4 GiB. It is also the largest size that 64 KiB pages can express below
+ * 4 GiB, so only 1-byte pages can request more without reaching 4 GiB.
+ */
+#define MAX_LINEAR_MEMORY_ALLOC_SIZE_32 (4 * (uint64)BH_GB - 64 * BH_KB)
+
+static bool
+check_linear_memory_alloc_size(uint64 size)
+{
+    if (size > MAX_LINEAR_MEMORY_ALLOC_SIZE_32) {
+        LOG_WARNING("On 32 bit platform, linear memory can't exceed "
+                    "4GB - 64KB\n");
+        return false;
+    }
+    return true;
+}
+#endif
+
 static void *
 wasm_mremap_linear_memory(void *mapped_mem, uint64 old_size, uint64 new_size,
                           uint64 commit_size)
@@ -1610,9 +1655,7 @@ wasm_mremap_linear_memory(void *mapped_mem, uint64 old_size, uint64 new_size,
     bh_assert(new_size > old_size);
 
 #if UINTPTR_MAX == UINT32_MAX
-    if (new_size == 4 * (uint64)BH_GB) {
-        LOG_WARNING("On 32 bit platform, linear memory can't reach maximum "
-                    "size of 4GB\n");
+    if (!check_linear_memory_alloc_size(new_size)) {
         return NULL;
     }
 #endif
@@ -1729,13 +1772,36 @@ wasm_enlarge_memory_internal(WASMModuleInstanceCommon *module,
     bh_assert(total_size_new
               <= GET_MAX_LINEAR_MEMORY_SIZE(memory->is_memory64));
 
+#if WASM_MEM_ALLOC_WITH_USAGE != 0 && UINTPTR_MAX == UINT32_MAX
+    if (!check_linear_memory_alloc_size(total_size_new)) {
+        ret = false;
+        goto return_func;
+    }
+#endif
+
+#if WASM_ENABLE_FIXED_LINEAR_MEMORY != 0
+    /* The maximum size was reserved at instantiation. Keep the block and zero
+     * only the newly exposed guest bytes. Do not call the allocator. */
+    if (!memory->memory_data) {
+        ret = false;
+        goto return_func;
+    }
+    memset(memory->memory_data + total_size_old, 0,
+           (size_t)(total_size_new - total_size_old));
+    goto memory_enlarged;
+#endif
+
 #if WASM_MEM_ALLOC_WITH_USAGE != 0
+    if (!check_usage_alloc_size(total_size_new)) {
+        ret = false;
+        goto return_func;
+    }
     if (!(memory_data_new =
               realloc_func(Alloc_For_LinearMemory, full_size_mmaped,
 #if WASM_MEM_ALLOC_WITH_USER_DATA != 0
                            allocator_user_data,
 #endif
-                           memory_data_old, total_size_new))) {
+                           memory_data_old, (unsigned int)total_size_new))) {
         ret = false;
         goto return_func;
     }
@@ -1753,22 +1819,32 @@ wasm_enlarge_memory_internal(WASMModuleInstanceCommon *module,
     memory->memory_data = memory_data_new;
 #else
     if (full_size_mmaped) {
+        uint64 protect_start = total_size_old, protect_end = total_size_new;
+#if WASM_ENABLE_CUSTOM_PAGE_SIZES != 0
+        if (num_bytes_per_page == 1) {
+            uint64 page_size = os_getpagesize();
+            protect_start = align_as_and_cast(protect_start, page_size);
+            protect_end = align_as_and_cast(protect_end, page_size);
+        }
+#endif
+        uint8 *protect_address = memory->memory_data + protect_start;
+        uint64 protect_size = protect_end - protect_start;
+
 #ifdef BH_PLATFORM_WINDOWS
-        if (!os_mem_commit(memory->memory_data_end,
-                           total_size_new - total_size_old,
-                           MMAP_PROT_READ | MMAP_PROT_WRITE)) {
+        if (protect_size
+            && !os_mem_commit(protect_address, protect_size,
+                              MMAP_PROT_READ | MMAP_PROT_WRITE)) {
             ret = false;
             goto return_func;
         }
 #endif
 
-        if (os_mprotect(memory->memory_data_end,
-                        total_size_new - total_size_old,
-                        MMAP_PROT_READ | MMAP_PROT_WRITE)
-            != 0) {
+        if (protect_size
+            && os_mprotect(protect_address, protect_size,
+                           MMAP_PROT_READ | MMAP_PROT_WRITE)
+                   != 0) {
 #ifdef BH_PLATFORM_WINDOWS
-            os_mem_decommit(memory->memory_data_end,
-                            total_size_new - total_size_old);
+            os_mem_decommit(protect_address, protect_size);
 #endif
             ret = false;
             goto return_func;
@@ -1812,6 +1888,9 @@ wasm_enlarge_memory_internal(WASMModuleInstanceCommon *module,
     }
 #endif /* end of WASM_MEM_ALLOC_WITH_USAGE */
 
+#if WASM_ENABLE_FIXED_LINEAR_MEMORY != 0
+memory_enlarged:
+#endif
     /*
      * AOT compiler assumes at least 8 byte alignment.
      * see aot_check_memory_overflow.
@@ -2063,12 +2142,17 @@ wasm_allocate_linear_memory(uint8 **data, bool is_shared_memory,
                             uint64 init_page_count, uint64 max_page_count,
                             uint64 *memory_data_size)
 {
-    uint64 map_size, page_size;
+    uint64 map_size;
+#if WASM_ENABLE_FIXED_LINEAR_MEMORY == 0
+    uint64 page_size, commit_size;
+#endif
 
     bh_assert(data);
     bh_assert(memory_data_size);
 
-#ifndef OS_ENABLE_HW_BOUND_CHECK
+#if WASM_ENABLE_FIXED_LINEAR_MEMORY != 0
+    map_size = max_page_count * num_bytes_per_page;
+#elif !defined(OS_ENABLE_HW_BOUND_CHECK)
 #if WASM_ENABLE_SHARED_MEMORY != 0
     if (is_shared_memory) {
         /* Allocate maximum memory size when memory is shared */
@@ -2088,28 +2172,56 @@ wasm_allocate_linear_memory(uint8 **data, bool is_shared_memory,
     map_size = 8 * (uint64)BH_GB;
 #endif /* end of OS_ENABLE_HW_BOUND_CHECK */
 
-    page_size = os_getpagesize();
     *memory_data_size = init_page_count * num_bytes_per_page;
 
     bh_assert(*memory_data_size <= GET_MAX_LINEAR_MEMORY_SIZE(is_memory64));
-    *memory_data_size = align_as_and_cast(*memory_data_size, page_size);
+#if WASM_ENABLE_FIXED_LINEAR_MEMORY != 0
+    /* The maximum size comes from the instance. Do not trust it. */
+    if (init_page_count > max_page_count)
+        return BHT_ERROR;
+    /* The allocation code below takes its size from *memory_data_size, so it
+     * holds the reserved size until the block exists. */
+    *memory_data_size = map_size;
+#else
+    page_size = os_getpagesize();
+    commit_size = align_as_and_cast(*memory_data_size, page_size);
+#if WASM_ENABLE_CUSTOM_PAGE_SIZES != 0
+    /* Keep host page padding outside the guest's byte bounds. */
+    if (num_bytes_per_page != 1)
+#endif
+        *memory_data_size = commit_size;
+#endif
 
     if (map_size > 0) {
 #if WASM_MEM_ALLOC_WITH_USAGE != 0
+#if UINTPTR_MAX == UINT32_MAX
+        /* map_size is the maximum size of a shared memory */
+        if (!check_linear_memory_alloc_size(map_size)) {
+            return BHT_ERROR;
+        }
+#endif
         (void)wasm_mmap_linear_memory;
+        if (!check_usage_alloc_size(*memory_data_size)) {
+            return BHT_ERROR;
+        }
         if (!(*data = malloc_func(Alloc_For_LinearMemory,
 #if WASM_MEM_ALLOC_WITH_USER_DATA != 0
                                   allocator_user_data,
 #endif
-                                  *memory_data_size))) {
+                                  (unsigned int)*memory_data_size))) {
             return BHT_ERROR;
         }
 #else
-        if (!(*data = wasm_mmap_linear_memory(map_size, *memory_data_size))) {
+        if (!(*data = wasm_mmap_linear_memory(map_size, commit_size))) {
             return BHT_ERROR;
         }
 #endif
     }
+
+#if WASM_ENABLE_FIXED_LINEAR_MEMORY != 0
+    /* The guest sees only the initial bytes of the reserved block. */
+    *memory_data_size = init_page_count * num_bytes_per_page;
+#endif
 
     /*
      * AOT compiler assumes at least 8 byte alignment.

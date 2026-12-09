@@ -1004,6 +1004,15 @@ memory_instantiate(AOTModuleInstance *module_inst, AOTModuleInstance *parent,
     }
 #endif
 
+#if WASM_ENABLE_FIXED_LINEAR_MEMORY != 0
+    if (!(memory->flags & MAX_PAGE_COUNT_FLAG) && max_memory_pages == 0) {
+        set_error_buf(error_buf, error_buf_size,
+                      "fixed linear memory needs a declared maximum or "
+                      "max_memory_pages");
+        return NULL;
+    }
+#endif
+
 #if WASM_ENABLE_MEMORY64 != 0
     if (is_memory64) {
         default_max_pages = DEFAULT_MEM64_MAX_PAGES;
@@ -1093,15 +1102,18 @@ memory_instantiate(AOTModuleInstance *module_inst, AOTModuleInstance *parent,
                 heap_size -= 1 * BH_KB;
         }
         init_page_count += inc_page_count;
-        max_page_count += inc_page_count;
         if (init_page_count > default_max_pages) {
             set_error_buf(error_buf, error_buf_size,
                           "failed to insert app heap into linear memory, "
                           "try using `--heap-size=0` option");
             return NULL;
         }
-        if (max_page_count > default_max_pages)
+        /* The sum can exceed the range of uint32 for a memory64 maximum near
+           UINT32_MAX, so saturate it. */
+        if (max_page_count > default_max_pages - inc_page_count)
             max_page_count = default_max_pages;
+        else
+            max_page_count += inc_page_count;
     }
 
     LOG_VERBOSE("Memory instantiate:");
