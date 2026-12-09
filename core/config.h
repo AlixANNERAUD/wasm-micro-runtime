@@ -732,6 +732,10 @@ unless used elsewhere */
 #define WASM_MEM_ALLOC_WITH_USAGE 0
 #endif
 
+#ifndef WASM_ENABLE_FIXED_LINEAR_MEMORY
+#define WASM_ENABLE_FIXED_LINEAR_MEMORY 0
+#endif
+
 #ifndef WASM_ENABLE_FUZZ_TEST
 #define WASM_ENABLE_FUZZ_TEST 0
 #endif

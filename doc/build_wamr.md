@@ -81,6 +81,7 @@ The same rule applies to the `product-mini` platform files and to the top-level 
 | [WAMR_BUILD_FAST_INTERP](#configure-interpreters)                                                        | fast interpreter                     |
 | [WAMR_BUILD_FAST_JIT](#configure-fast-jit)                                                               | fast JIT                             |
 | [WAMR_BUILD_FAST_JIT_DUMP](#configure-fast-jit)                                                          | fast JIT dump                        |
+| [WAMR_BUILD_FIXED_LINEAR_MEMORY](#user-defined-linear-memory-allocator)                                  | Fixed linear memory reservation      |
 | [WAMR_BUILD_GC](#garbage-collection)                                                                     | garbage collection                   |
 | [WAMR_BUILD_GC_HEAP_VERIFY](#garbage-collection)                                                         | garbage collection heap verification |
 | [WAMR_BUILD_GC_HEAP_SIZE_DEFAULT](garbage-collection)                                                    | default garbage collection heap size |
@@ -575,6 +576,7 @@ The SIMDe library is pulled in automatically when both `WAMR_BUILD_SIMD` and `WA
 
 - **WAMR_BUILD_ALLOC_WITH_USAGE**=1/0, default to off.
 - **WAMR_BUILD_ALLOC_WITH_USER_DATA**=1/0, default to off.
+- **WAMR_BUILD_FIXED_LINEAR_MEMORY**=1/0, default to off. Requires `WAMR_BUILD_ALLOC_WITH_USAGE=1` and `WAMR_DISABLE_HW_BOUND_CHECK=1`. Reserves the configured maximum linear memory size once through `malloc_func(Alloc_For_LinearMemory, ...)` at instantiation, keeps the block address fixed across `memory.grow` without calling `realloc_func`, zeroes newly exposed pages on growth, and frees the reservation with `free_func` on deinstantiation.
 
 > [!NOTE]
 > With `Alloc_With_Allocator` selected, the runtime's own allocations go through `malloc_func`, `realloc_func` and `free_func`. `WAMR_BUILD_ALLOC_WITH_USER_DATA` only adds a `user_data` parameter to these callbacks.

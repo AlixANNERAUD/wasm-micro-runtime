@@ -9,6 +9,12 @@
 #include "mem_alloc.h"
 #include "wasm_memory.h"
 
+#if WASM_ENABLE_FIXED_LINEAR_MEMORY != 0 \
+    && (WASM_MEM_ALLOC_WITH_USAGE == 0 || defined(OS_ENABLE_HW_BOUND_CHECK))
+#error \
+    "WASM_ENABLE_FIXED_LINEAR_MEMORY requires WASM_MEM_ALLOC_WITH_USAGE and software bounds checks"
+#endif
+
 #if WASM_ENABLE_SHARED_MEMORY != 0
 #include "../common/wasm_shared_memory.h"
 #endif
@@ -1673,7 +1679,7 @@ wasm_enlarge_memory_internal(WASMModuleInstanceCommon *module,
 
 #ifdef OS_ENABLE_HW_BOUND_CHECK
     full_size_mmaped = true;
-#elif defined(WASM_ENABLE_FIXED_LINEAR_MEMORY)
+#elif WASM_ENABLE_FIXED_LINEAR_MEMORY != 0
     full_size_mmaped = true;
 #elif WASM_ENABLE_SHARED_MEMORY != 0
     full_size_mmaped = shared_memory_is_shared(memory);
@@ -1732,7 +1738,7 @@ wasm_enlarge_memory_internal(WASMModuleInstanceCommon *module,
               <= GET_MAX_LINEAR_MEMORY_SIZE(memory->is_memory64));
 
 #if WASM_MEM_ALLOC_WITH_USAGE != 0
-#if defined(WASM_ENABLE_FIXED_LINEAR_MEMORY)
+#if WASM_ENABLE_FIXED_LINEAR_MEMORY != 0
     (void)full_size_mmaped;
     (void)memory_data_old;
     (void)memory_data_new;
@@ -2082,14 +2088,14 @@ wasm_allocate_linear_memory(uint8 **data, bool is_shared_memory,
                             uint64 *memory_data_size)
 {
     uint64 map_size;
-#if !defined(WASM_ENABLE_FIXED_LINEAR_MEMORY)
+#if WASM_ENABLE_FIXED_LINEAR_MEMORY == 0
     uint64 page_size;
 #endif
 
     bh_assert(data);
     bh_assert(memory_data_size);
 
-#if defined(WASM_ENABLE_FIXED_LINEAR_MEMORY)
+#if WASM_ENABLE_FIXED_LINEAR_MEMORY != 0
     map_size = max_page_count * num_bytes_per_page;
 #elif !defined(OS_ENABLE_HW_BOUND_CHECK)
 #if WASM_ENABLE_SHARED_MEMORY != 0
@@ -2114,7 +2120,7 @@ wasm_allocate_linear_memory(uint8 **data, bool is_shared_memory,
     *memory_data_size = init_page_count * num_bytes_per_page;
 
     bh_assert(*memory_data_size <= GET_MAX_LINEAR_MEMORY_SIZE(is_memory64));
-#if defined(WASM_ENABLE_FIXED_LINEAR_MEMORY)
+#if WASM_ENABLE_FIXED_LINEAR_MEMORY != 0
     if (map_size > UINT_MAX)
         return BHT_ERROR;
 #else
@@ -2129,7 +2135,7 @@ wasm_allocate_linear_memory(uint8 **data, bool is_shared_memory,
 #if WASM_MEM_ALLOC_WITH_USER_DATA != 0
                                   allocator_user_data,
 #endif
-#if defined(WASM_ENABLE_FIXED_LINEAR_MEMORY)
+#if WASM_ENABLE_FIXED_LINEAR_MEMORY != 0
                                   (unsigned int)map_size
 #else
                                   *memory_data_size

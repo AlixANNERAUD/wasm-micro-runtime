@@ -307,6 +307,10 @@ if (NOT DEFINED WAMR_BUILD_LIME1)
   set (WAMR_BUILD_LIME1 0)
 endif ()
 
+if (NOT DEFINED WAMR_BUILD_FIXED_LINEAR_MEMORY)
+  set (WAMR_BUILD_FIXED_LINEAR_MEMORY 0)
+endif ()
+
 # Macros which used to be reachable only by defining them on the compiler
 # command line.  They keep their core/config.h default, they just become
 # configurable from cmake like every other switch.
@@ -869,6 +873,10 @@ if (WAMR_BUILD_FIXED_LINEAR_MEMORY EQUAL 1)
     message(FATAL_ERROR "Fixed linear memory requires a usage allocator and software bounds checks")
   endif ()
   add_definitions(-DWASM_ENABLE_FIXED_LINEAR_MEMORY=1)
+  message ("     Fixed linear memory enabled")
+else ()
+  add_definitions(-DWASM_ENABLE_FIXED_LINEAR_MEMORY=0)
+  message ("     Fixed linear memory disabled")
 endif ()
 if (NOT WAMR_BUILD_SANITIZER STREQUAL "")
   message ("     Sanitizer ${WAMR_BUILD_SANITIZER} enabled")
