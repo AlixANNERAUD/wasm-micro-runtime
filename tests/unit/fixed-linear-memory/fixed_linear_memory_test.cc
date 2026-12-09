@@ -209,6 +209,50 @@ static const std::vector<uint8_t> memory64_small_maximum_module = {
 };
 #endif
 
+/*
+ * (module
+ *   (memory (export "memory") 100 600000 (pagesize 1))
+ *   (func (export "size") (result i32) (memory.size))
+ *   (func (export "grow") (param i32) (result i32) (memory.grow (local.get 0)))
+ *   (func (export "load32") (param i32) (result i32) (i32.load (local.get 0)))
+ *   (func (export "store32") (param i32 i32)
+ *     (i32.store (local.get 0) (local.get 1))))
+ */
+static const std::vector<uint8_t> bounded_byte_module = {
+    0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00, 0x01, 0x0f, 0x03, 0x60,
+    0x00, 0x01, 0x7f, 0x60, 0x01, 0x7f, 0x01, 0x7f, 0x60, 0x02, 0x7f, 0x7f,
+    0x00, 0x03, 0x05, 0x04, 0x00, 0x01, 0x01, 0x02, 0x05, 0x07, 0x01, 0x09,
+    0x64, 0xc0, 0xcf, 0x24, 0x00, 0x07, 0x2b, 0x05, 0x06, 0x6d, 0x65, 0x6d,
+    0x6f, 0x72, 0x79, 0x02, 0x00, 0x04, 0x73, 0x69, 0x7a, 0x65, 0x00, 0x00,
+    0x04, 0x67, 0x72, 0x6f, 0x77, 0x00, 0x01, 0x06, 0x6c, 0x6f, 0x61, 0x64,
+    0x33, 0x32, 0x00, 0x02, 0x07, 0x73, 0x74, 0x6f, 0x72, 0x65, 0x33, 0x32,
+    0x00, 0x03, 0x0a, 0x1f, 0x04, 0x04, 0x00, 0x3f, 0x00, 0x0b, 0x06, 0x00,
+    0x20, 0x00, 0x40, 0x00, 0x0b, 0x07, 0x00, 0x20, 0x00, 0x28, 0x02, 0x00,
+    0x0b, 0x09, 0x00, 0x20, 0x00, 0x20, 0x01, 0x36, 0x02, 0x00, 0x0b
+};
+
+/*
+ * (module
+ *   (memory (export "memory") 100 (pagesize 1))
+ *   (func (export "size") (result i32) (memory.size))
+ *   (func (export "grow") (param i32) (result i32) (memory.grow (local.get 0)))
+ *   (func (export "load32") (param i32) (result i32) (i32.load (local.get 0)))
+ *   (func (export "store32") (param i32 i32)
+ *     (i32.store (local.get 0) (local.get 1))))
+ */
+static const std::vector<uint8_t> unbounded_byte_module = {
+    0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00, 0x01, 0x0f, 0x03, 0x60,
+    0x00, 0x01, 0x7f, 0x60, 0x01, 0x7f, 0x01, 0x7f, 0x60, 0x02, 0x7f, 0x7f,
+    0x00, 0x03, 0x05, 0x04, 0x00, 0x01, 0x01, 0x02, 0x05, 0x04, 0x01, 0x08,
+    0x64, 0x00, 0x07, 0x2b, 0x05, 0x06, 0x6d, 0x65, 0x6d, 0x6f, 0x72, 0x79,
+    0x02, 0x00, 0x04, 0x73, 0x69, 0x7a, 0x65, 0x00, 0x00, 0x04, 0x67, 0x72,
+    0x6f, 0x77, 0x00, 0x01, 0x06, 0x6c, 0x6f, 0x61, 0x64, 0x33, 0x32, 0x00,
+    0x02, 0x07, 0x73, 0x74, 0x6f, 0x72, 0x65, 0x33, 0x32, 0x00, 0x03, 0x0a,
+    0x1f, 0x04, 0x04, 0x00, 0x3f, 0x00, 0x0b, 0x06, 0x00, 0x20, 0x00, 0x40,
+    0x00, 0x0b, 0x07, 0x00, 0x20, 0x00, 0x28, 0x02, 0x00, 0x0b, 0x09, 0x00,
+    0x20, 0x00, 0x20, 0x01, 0x36, 0x02, 0x00, 0x0b
+};
+
 struct Guest {
     explicit Guest(const std::vector<uint8_t> &bytes)
       : binary(bytes)
@@ -604,5 +648,118 @@ TEST_F(FixedLinearMemoryTest, memory64_reserves_the_maximum_and_the_host_heap)
     EXPECT_EQ(wasm_memory_get_max_page_count(guest.memory), 6u);
 }
 #endif
+
+TEST_F(FixedLinearMemoryTest, byte_pages_grow_to_600000_in_place_and_zero)
+{
+    g_allocator.poison_tail = true;
+    g_allocator.poison_offset = 100;
+
+    {
+        Guest guest(bounded_byte_module);
+        ASSERT_TRUE(guest.instantiate()) << guest.error;
+
+        EXPECT_EQ(g_allocator.linear_malloc_calls, 1u);
+        EXPECT_EQ(g_allocator.last_linear_malloc_size, 600000u);
+        EXPECT_EQ(wasm_memory_get_bytes_per_page(guest.memory), 1u);
+        EXPECT_EQ(wasm_memory_get_cur_page_count(guest.memory), 100u);
+        EXPECT_EQ(wasm_memory_get_max_page_count(guest.memory), 600000u);
+
+        void *initial_base = wasm_memory_get_base_address(guest.memory);
+        ASSERT_NE(initial_base, nullptr);
+        ASSERT_TRUE(guest.call("store32", { 0, 0xAABBCCDDu }))
+            << guest.exception();
+        ASSERT_TRUE(guest.call("store32", { 96, 0x55667788u }))
+            << guest.exception();
+        EXPECT_FALSE(guest.call("load32", { 97 }));
+        EXPECT_EQ(guest.exception(), kOutOfBounds);
+
+        uint32_t value = 0;
+        ASSERT_TRUE(guest.call("grow", { 599900 }, &value))
+            << guest.exception();
+        EXPECT_EQ(value, 100u);
+        EXPECT_EQ(g_allocator.linear_realloc_calls, 0u);
+        EXPECT_EQ(wasm_memory_get_base_address(guest.memory), initial_base);
+        EXPECT_EQ(wasm_memory_get_cur_page_count(guest.memory), 600000u);
+
+        const uint8_t *bytes = static_cast<const uint8_t *>(initial_base);
+        for (uint32_t offset = 100; offset < 600000u; offset++) {
+            ASSERT_EQ(bytes[offset], 0u)
+                << "non-zero byte at offset " << offset;
+        }
+        ASSERT_TRUE(guest.call("load32", { 0 }, &value)) << guest.exception();
+        EXPECT_EQ(value, 0xAABBCCDDu);
+        ASSERT_TRUE(guest.call("load32", { 96 }, &value)) << guest.exception();
+        EXPECT_EQ(value, 0x55667788u);
+        EXPECT_FALSE(guest.call("load32", { 599997 }));
+        EXPECT_EQ(guest.exception(), kOutOfBounds);
+
+        ASSERT_TRUE(guest.call("grow", { 1 }, &value)) << guest.exception();
+        EXPECT_EQ(value, UINT32_MAX);
+        EXPECT_EQ(wasm_memory_get_base_address(guest.memory), initial_base);
+        EXPECT_EQ(g_allocator.linear_realloc_calls, 0u);
+    }
+
+    EXPECT_EQ(g_allocator.linear_free_calls, 1u);
+    EXPECT_EQ(g_allocator.last_freed_linear_ptr, g_allocator.last_linear_ptr);
+}
+
+TEST_F(FixedLinearMemoryTest, unbounded_byte_pages_require_limit_or_cap)
+{
+    {
+        Guest uncapped(unbounded_byte_module);
+        EXPECT_FALSE(uncapped.instantiate());
+        EXPECT_EQ(g_allocator.linear_malloc_calls, 0u);
+        EXPECT_NE(std::string(uncapped.error)
+                      .find("fixed linear memory needs a declared maximum or "
+                            "max_memory_pages"),
+                  std::string::npos)
+            << uncapped.error;
+    }
+
+    {
+        Guest capped(unbounded_byte_module);
+        ASSERT_TRUE(capped.instantiate(600000)) << capped.error;
+        EXPECT_EQ(g_allocator.linear_malloc_calls, 1u);
+        EXPECT_EQ(g_allocator.last_linear_malloc_size, 600000u);
+
+        void *initial_base = wasm_memory_get_base_address(capped.memory);
+        uint32_t value = 0;
+        ASSERT_TRUE(capped.call("grow", { 599900 }, &value))
+            << capped.exception();
+        EXPECT_EQ(value, 100u);
+        EXPECT_EQ(wasm_memory_get_base_address(capped.memory), initial_base);
+        ASSERT_TRUE(capped.call("grow", { 1 }, &value)) << capped.exception();
+        EXPECT_EQ(value, UINT32_MAX);
+        EXPECT_EQ(g_allocator.linear_realloc_calls, 0u);
+    }
+
+    EXPECT_EQ(g_allocator.linear_free_calls, 1u);
+}
+
+/* With 1-byte pages, the cap counts bytes. */
+TEST_F(FixedLinearMemoryTest, byte_pages_cap_counts_bytes)
+{
+    {
+        Guest guest(unbounded_byte_module);
+        ASSERT_TRUE(guest.instantiate(150)) << guest.error;
+
+        EXPECT_EQ(g_allocator.linear_malloc_calls, 1u);
+        EXPECT_EQ(g_allocator.last_linear_malloc_size, 150u);
+        EXPECT_EQ(wasm_memory_get_max_page_count(guest.memory), 150u);
+
+        uint32_t value = 0;
+        ASSERT_TRUE(guest.call("grow", { 50 }, &value)) << guest.exception();
+        EXPECT_EQ(value, 100u);
+        ASSERT_TRUE(guest.call("grow", { 1 }, &value)) << guest.exception();
+        EXPECT_EQ(value, UINT32_MAX);
+        EXPECT_EQ(g_allocator.linear_realloc_calls, 0u);
+    }
+
+    /* A cap below the initial size of 100 bytes is ignored. */
+    Guest ignored(unbounded_byte_module);
+    ASSERT_TRUE(ignored.instantiate(50)) << ignored.error;
+    EXPECT_EQ(g_allocator.last_linear_malloc_size, 100u);
+    EXPECT_EQ(wasm_memory_get_max_page_count(ignored.memory), 100u);
+}
 
 } // namespace
