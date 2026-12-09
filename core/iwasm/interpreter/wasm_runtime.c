@@ -428,7 +428,6 @@ memory_instantiate(WASMModuleInstance *module_inst, WASMModuleInstance *parent,
                     heap_size -= 1 * BH_KB;
             }
             init_page_count += inc_page_count;
-            max_page_count += inc_page_count;
             if (init_page_count > default_max_page) {
                 set_error_buf(error_buf, error_buf_size,
                               "failed to insert app heap into linear memory, "
@@ -436,8 +435,12 @@ memory_instantiate(WASMModuleInstance *module_inst, WASMModuleInstance *parent,
                 return NULL;
             }
 
-            if (max_page_count > default_max_page)
+            /* The sum can exceed the range of uint32 for a memory64 maximum
+               near UINT32_MAX, so saturate it. */
+            if (max_page_count > default_max_page - inc_page_count)
                 max_page_count = default_max_page;
+            else
+                max_page_count += inc_page_count;
         }
     }
 
