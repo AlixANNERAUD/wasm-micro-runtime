@@ -7751,6 +7751,10 @@ wasm_interp_call_func_bytecode(WASMModuleInstance *module,
                 /* the frame was freed before tail calling and
                    the prev_frame was set as exec_env's cur_frame,
                    so here we recover context from prev_frame */
+                if (!prev_frame->ip)
+                    /* The tail-calling function was called from native:
+                       there is no bytecode to return to. */
+                    return;
                 RECOVER_CONTEXT(prev_frame);
             }
             else
