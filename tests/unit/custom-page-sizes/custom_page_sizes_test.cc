@@ -14,6 +14,12 @@
 #include <vector>
 
 /*
+ * The WABT release that the unit tests use cannot assemble the "pagesize"
+ * keyword, so the modules in this file are written as bytes. The comment above
+ * each module shows its text format.
+ */
+
+/*
  * (module
  *   (memory (export "memory") 3 65540 (pagesize 1))
  *   (func (export "size") (result i32) (memory.size))
@@ -287,11 +293,20 @@ TEST_F(CustomPageSizesTest, module_maximum_above_standard_page_limit)
 
 TEST_F(CustomPageSizesTest, invalid_page_size)
 {
-    /* The final field of the memory type is the page size exponent. */
-    binary[32] = 2;
-    module = wasm_runtime_load(binary, sizeof(binary), error, sizeof(error));
-    EXPECT_EQ(module, nullptr);
-    EXPECT_STREQ(error, "WASM module load failed: invalid custom page size");
+    /* The final field of the memory type is the page size exponent. Only 0
+       (1 byte) and 16 (64 KiB) are valid. */
+    for (uint8_t exponent : { 1, 2, 15, 17, 32, 63 }) {
+        binary[32] = exponent;
+        module =
+            wasm_runtime_load(binary, sizeof(binary), error, sizeof(error));
+        EXPECT_EQ(module, nullptr) << (int)exponent;
+        EXPECT_STREQ(error, "WASM module load failed: invalid custom page size")
+            << (int)exponent;
+        if (module) {
+            wasm_runtime_unload(module);
+            module = nullptr;
+        }
+    }
 }
 
 TEST_F(CustomPageSizesTest, rejects_page_count_above_memory32_limit)

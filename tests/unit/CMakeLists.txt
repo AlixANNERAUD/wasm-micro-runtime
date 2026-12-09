@@ -125,6 +125,7 @@ unset(_unit_test_run_mode)
 
 add_subdirectory(exception-handling)
 add_subdirectory(custom-page-sizes)
+add_subdirectory(custom-page-sizes-disabled)
 add_subdirectory(gc)
 add_subdirectory(instruction-metering)
 add_subdirectory(interpreter)
