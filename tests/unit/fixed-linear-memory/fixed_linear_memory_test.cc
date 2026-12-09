@@ -555,8 +555,6 @@ TEST_F(FixedLinearMemoryTest, host_heap_pages_come_on_top_of_the_maximum)
     EXPECT_EQ(wasm_memory_get_max_page_count(guest.memory), 5u);
 }
 
-/* A cap below the initial size does not shrink the memory. The runtime logs a
-   warning and keeps the initial size as the maximum. */
 /* WebAssembly requires zeroed linear memory. The allocator in this test fills
    every block with a pattern. The runtime must zero the initial guest bytes and
    must not touch the rest of the reservation. */
@@ -594,6 +592,8 @@ TEST_F(FixedLinearMemoryTest, initial_bytes_are_zero_with_a_dirty_allocator)
     EXPECT_EQ(bytes[2u * kPageSize], 0xA5u);
 }
 
+/* A cap below the initial size does not shrink the memory. The runtime logs a
+   warning and keeps the initial size as the maximum. */
 TEST_F(FixedLinearMemoryTest, cap_below_initial_size_is_ignored)
 {
     Guest guest(bounded_module_with_limits(2, 4));
