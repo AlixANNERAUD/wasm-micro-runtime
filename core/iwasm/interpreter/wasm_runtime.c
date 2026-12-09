@@ -321,6 +321,9 @@ memory_instantiate(WASMModuleInstance *module_inst, WASMModuleInstance *parent,
         memory->is_memory64 = 1;
     }
 #endif
+    /* For memory32 the default maximum is 65536 pages whatever the page
+       size. The value is used only when a host heap is added, and a host
+       heap is refused for 1-byte pages earlier in this function. */
     default_max_page =
         memory->is_memory64 ? DEFAULT_MEM64_MAX_PAGES : DEFAULT_MAX_PAGES;
 

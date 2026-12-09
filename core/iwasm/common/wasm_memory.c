@@ -2223,10 +2223,12 @@ wasm_allocate_linear_memory(uint8 **data, bool is_shared_memory,
     }
 
 #if WASM_ENABLE_FIXED_LINEAR_MEMORY != 0
-    /* The guest sees only the initial bytes of the reserved block. The
-     * allocator does not have to return zeroed bytes, but the guest needs
-     * zeroed bytes. Zero the initial bytes here. The runtime zeroes the bytes
-     * that memory.grow adds when it adds them. */
+    /* The allocator contract already asks for zero-filled blocks, but in
+     * fixed mode the runtime also zeroes the initial bytes here, so the
+     * guest never reads stale host data, even from an allocator that breaks
+     * the contract. Only the initial size is zeroed, not the whole
+     * reservation. The runtime zeroes the bytes that memory.grow adds when
+     * it adds them. */
     *memory_data_size = init_page_count * num_bytes_per_page;
     if (*data)
         memset(*data, 0, (size_t)*memory_data_size);
