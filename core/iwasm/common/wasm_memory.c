@@ -2100,12 +2100,17 @@ wasm_allocate_linear_memory(uint8 **data, bool is_shared_memory,
                             uint64 init_page_count, uint64 max_page_count,
                             uint64 *memory_data_size)
 {
-    uint64 map_size, page_size, commit_size;
+    uint64 map_size;
+#if !defined(WASM_ENABLE_FIXED_LINEAR_MEMORY)
+    uint64 page_size, commit_size;
+#endif
 
     bh_assert(data);
     bh_assert(memory_data_size);
 
-#ifndef OS_ENABLE_HW_BOUND_CHECK
+#if defined(WASM_ENABLE_FIXED_LINEAR_MEMORY)
+    map_size = max_page_count * num_bytes_per_page;
+#elif !defined(OS_ENABLE_HW_BOUND_CHECK)
 #if WASM_ENABLE_SHARED_MEMORY != 0
     if (is_shared_memory) {
         /* Allocate maximum memory size when memory is shared */
@@ -2125,16 +2130,21 @@ wasm_allocate_linear_memory(uint8 **data, bool is_shared_memory,
     map_size = 8 * (uint64)BH_GB;
 #endif /* end of OS_ENABLE_HW_BOUND_CHECK */
 
-    page_size = os_getpagesize();
     *memory_data_size = init_page_count * num_bytes_per_page;
 
     bh_assert(*memory_data_size <= GET_MAX_LINEAR_MEMORY_SIZE(is_memory64));
+#if defined(WASM_ENABLE_FIXED_LINEAR_MEMORY)
+    if (map_size > UINT_MAX)
+        return BHT_ERROR;
+#else
+    page_size = os_getpagesize();
     commit_size = align_as_and_cast(*memory_data_size, page_size);
 #if WASM_ENABLE_CUSTOM_PAGE_SIZES != 0
     /* Keep host page padding outside the guest's byte bounds. */
     if (num_bytes_per_page != 1)
 #endif
         *memory_data_size = commit_size;
+#endif
 
     if (map_size > 0) {
 #if WASM_MEM_ALLOC_WITH_USAGE != 0
@@ -2149,7 +2159,12 @@ wasm_allocate_linear_memory(uint8 **data, bool is_shared_memory,
 #if WASM_MEM_ALLOC_WITH_USER_DATA != 0
                                   allocator_user_data,
 #endif
-                                  *memory_data_size))) {
+#if defined(WASM_ENABLE_FIXED_LINEAR_MEMORY)
+                                  (unsigned int)map_size
+#else
+                                  *memory_data_size
+#endif
+                                  ))) {
             return BHT_ERROR;
         }
 #else
