@@ -321,6 +321,9 @@ memory_instantiate(WASMModuleInstance *module_inst, WASMModuleInstance *parent,
         memory->is_memory64 = 1;
     }
 #endif
+    /* For memory32 the default maximum is 65536 pages whatever the page
+       size. The value is used only when a host heap is added, and a host
+       heap is refused for 1-byte pages earlier in this function. */
     default_max_page =
         memory->is_memory64 ? DEFAULT_MEM64_MAX_PAGES : DEFAULT_MAX_PAGES;
 
@@ -419,9 +422,19 @@ memory_instantiate(WASMModuleInstance *module_inst, WASMModuleInstance *parent,
                             aux_heap_base);
             }
             else {
-                /* Insert app heap before new page */
-                inc_page_count =
-                    (heap_size + num_bytes_per_page - 1) / num_bytes_per_page;
+                /* Insert app heap before new page. Compute the sum in 64
+                   bits: a heap size near UINT32_MAX wraps the 32-bit sum and
+                   the heap is dropped silently. */
+                uint64 heap_page_count =
+                    ((uint64)heap_size + num_bytes_per_page - 1)
+                    / num_bytes_per_page;
+                if (heap_page_count > UINT32_MAX) {
+                    set_error_buf(error_buf, error_buf_size,
+                                  "failed to insert app heap into linear memory, "
+                                  "try using `--heap-size=0` option");
+                    return NULL;
+                }
+                inc_page_count = (uint32)heap_page_count;
                 heap_offset = (uint64)num_bytes_per_page * init_page_count;
                 heap_size = (uint64)num_bytes_per_page * inc_page_count;
                 if (heap_size > 0)
