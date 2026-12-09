@@ -177,7 +177,7 @@ bounded_module_with_limits(uint8_t minimum, uint8_t maximum)
     return binary;
 }
 
-#ifdef WASM_ENABLE_MEMORY64
+#if WASM_ENABLE_MEMORY64 != 0
 /*
  * The function that calls memory.grow keeps the runtime from shrinking the
  * maximum of the memory to its initial size.
@@ -601,6 +601,43 @@ TEST_F(FixedLinearMemoryTest, host_heap_pages_come_on_top_of_the_maximum)
 
 /* A cap below the initial size does not shrink the memory. The runtime logs a
    warning and keeps the initial size as the maximum. */
+/* WebAssembly requires zeroed linear memory. The allocator in this test fills
+   every block with a pattern. The runtime must zero the initial guest bytes and
+   must not touch the rest of the reservation. */
+TEST_F(FixedLinearMemoryTest, initial_bytes_are_zero_with_a_dirty_allocator)
+{
+    g_allocator.poison_tail = true;
+    g_allocator.poison_offset = 0;
+
+    Guest guest(bounded_module);
+    ASSERT_TRUE(guest.instantiate()) << guest.error;
+    ASSERT_EQ(g_allocator.last_linear_malloc_size, 8u * kPageSize);
+
+    uint32_t value = UINT32_MAX;
+    ASSERT_TRUE(guest.call("load32", { 0 }, &value)) << guest.exception();
+    EXPECT_EQ(value, 0u);
+    ASSERT_TRUE(guest.call("load32", { kPageSize - 4 }, &value))
+        << guest.exception();
+    EXPECT_EQ(value, 0u);
+
+    const uint8_t *bytes = static_cast<const uint8_t *>(
+        wasm_memory_get_base_address(guest.memory));
+    ASSERT_NE(bytes, nullptr);
+    for (uint32_t offset = 0; offset < kPageSize; offset++) {
+        ASSERT_EQ(bytes[offset], 0u) << "non-zero byte at offset " << offset;
+    }
+    EXPECT_EQ(bytes[kPageSize], 0xA5u);
+    EXPECT_EQ(bytes[8u * kPageSize - 1], 0xA5u);
+
+    /* The bytes that memory.grow adds are zero too. */
+    ASSERT_TRUE(guest.call("grow", { 1 }, &value)) << guest.exception();
+    EXPECT_EQ(value, 1u);
+    for (uint32_t offset = kPageSize; offset < 2u * kPageSize; offset++) {
+        ASSERT_EQ(bytes[offset], 0u) << "non-zero byte at offset " << offset;
+    }
+    EXPECT_EQ(bytes[2u * kPageSize], 0xA5u);
+}
+
 TEST_F(FixedLinearMemoryTest, cap_below_initial_size_is_ignored)
 {
     Guest guest(bounded_module_with_limits(2, 4));
@@ -616,7 +653,7 @@ TEST_F(FixedLinearMemoryTest, cap_below_initial_size_is_ignored)
     EXPECT_EQ(value, UINT32_MAX);
 }
 
-#ifdef WASM_ENABLE_MEMORY64
+#if WASM_ENABLE_MEMORY64 != 0
 /* The memory64 maximum 0xffffffff plus the host heap pages does not fit in 32
    bits. The sum must not wrap to a small value: the reservation would be
    smaller than the initial size and the host heap setup would write outside the
