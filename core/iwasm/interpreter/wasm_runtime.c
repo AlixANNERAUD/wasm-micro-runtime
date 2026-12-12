@@ -3768,7 +3768,7 @@ unlink_suspended_exec_env(WASMExecEnv *exec_env)
 
 bool
 wasm_interp_suspend_call(WASMExecEnv *exec_env, WASMFunctionInstance *function,
-                         WASMInterpFrame *frame, bool is_resumed)
+                         WASMInterpFrame *frame)
 {
     WASMModuleInstance *module_inst =
         (WASMModuleInstance *)exec_env->module_inst;
@@ -3789,17 +3789,6 @@ wasm_interp_suspend_call(WASMExecEnv *exec_env, WASMFunctionInstance *function,
     exec_env->metering_suspend_next =
         module_inst->e->metering_suspended_exec_envs;
     module_inst->e->metering_suspended_exec_envs = exec_env;
-
-#if WASM_ENABLE_DUMP_CALL_STACK != 0
-    /* Dump the call stack like for the other exceptions, but only the
-       first time: it would be dumped again each time the call is
-       resumed */
-    if (!is_resumed && wasm_interp_create_call_stack(exec_env)) {
-        wasm_interp_dump_call_stack(exec_env, true, NULL, 0);
-    }
-#else
-    (void)is_resumed;
-#endif
 
     /* Keep the frames in the wasm stack */
     wasm_exec_env_set_cur_frame(exec_env, frame->prev_frame);

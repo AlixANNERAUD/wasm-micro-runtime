@@ -122,14 +122,13 @@ wasm_interp_call_wasm(struct WASMModuleInstance *module_inst,
  *
  * @param function the function which was called
  * @param frame the frame which wasm_interp_call_wasm allocated for the call
- * @param is_resumed whether the call was already suspended and resumed
  *
  * @return true if the call is suspended, false otherwise
  */
 bool
 wasm_interp_suspend_call(struct WASMExecEnv *exec_env,
                          struct WASMFunctionInstance *function,
-                         WASMInterpFrame *frame, bool is_resumed);
+                         WASMInterpFrame *frame);
 #endif
 
 #if WASM_ENABLE_GC != 0

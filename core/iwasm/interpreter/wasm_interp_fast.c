@@ -8128,7 +8128,7 @@ wasm_interp_call_wasm(WASMModuleInstance *module_inst, WASMExecEnv *exec_env,
 
 #if WASM_ENABLE_INSTRUCTION_METERING != 0
     if (!function->is_import_func
-        && wasm_interp_suspend_call(exec_env, function, frame, is_resumed)) {
+        && wasm_interp_suspend_call(exec_env, function, frame)) {
         /* The instruction limit was reached and the call can be resumed:
            its frames are kept in the wasm stack */
         return;
