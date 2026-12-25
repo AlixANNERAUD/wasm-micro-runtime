@@ -79,6 +79,7 @@ The same rule applies to the `product-mini` platform files and to the top-level 
 | [WAMR_BUILD_DYNAMIC_AOT_DEBUG](#source-debugging-features)                                               | dynamic AoT debugging                |
 | [WAMR_BUILD_EXCE_HANDLING](#exception-handling)                                                          | exception handling                   |
 | [WAMR_BUILD_EXTENDED_CONST_EXPR](#extended-constant-expression)                                          | extended constant expressions        |
+| [WAMR_BUILD_READ_ONLY_BINARY](#configure-interpreters) | prepared read-only modules |
 | [WAMR_BUILD_FAST_INTERP](#configure-interpreters)                                                        | fast interpreter                     |
 | [WAMR_BUILD_FAST_JIT](#configure-fast-jit)                                                               | fast JIT                             |
 | [WAMR_BUILD_FAST_JIT_DUMP](#configure-fast-jit)                                                          | fast JIT dump                        |
@@ -208,6 +209,7 @@ cmake -DWAMR_BUILD_PLATFORM=linux -DWAMR_BUILD_TARGET=ARM
 
 - **WAMR_BUILD_INTERP**=1/0: turn the WASM interpreter on or off.
 
+- **WAMR_BUILD_READ_ONLY_BINARY**=1/0 (default 0) enables immutable prepared binaries for the classic interpreter and full loader. Call `wasm_runtime_prepare_binary` once on a writable copy of standard WebAssembly. Load the result with `wasm_runtime_load`. Keep the bytes readable through unload. Instruction metering charges one extra instruction per 16 skipped branch table labels. Suspension occurs after the branch.
 - **WAMR_BUILD_FAST_INTERP**=1/0: pick the fast or the classic interpreter. `build-scripts` defaults it to 0, the classic interpreter; most build entries, including every `product-mini` platform, set it to 1.
 
 > [!NOTE]

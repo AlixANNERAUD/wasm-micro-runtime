@@ -602,7 +602,9 @@ wasm_runtime_find_module_registered(const char *module_name);
  * modules from a single buffer.
  *
  * @param buf the byte buffer which contains the WASM/AOT binary data,
- *        note that the byte buffer must be writable since runtime may
+ *        With WASM_ENABLE_READ_ONLY_BINARY, supply an immutable buffer
+ *        from wasm_runtime_prepare_binary and retain it until unload.
+ *        Otherwise the byte buffer must be writable since runtime may
  *        change its content for footprint and performance purpose, and
  *        it must be referenceable until wasm_runtime_unload is called
  * @param size the size of the buffer
@@ -614,6 +616,17 @@ wasm_runtime_find_module_registered(const char *module_name);
 WASM_RUNTIME_API_EXTERN wasm_module_t
 wasm_runtime_load(uint8_t *buf, uint32_t size, char *error_buf,
                   uint32_t error_buf_size);
+
+#if defined(WASM_ENABLE_READ_ONLY_BINARY) && WASM_ENABLE_READ_ONLY_BINARY != 0
+/**
+ * Validate standard bytecode and encode wide drop and select in place.
+ * The size does not change. Discard the buffer on failure. The resulting
+ * bytes are private to this runtime format. Loading validates them again.
+ */
+WASM_RUNTIME_API_EXTERN bool
+wasm_runtime_prepare_binary(uint8_t *buf, uint32_t size, char *error_buf,
+                            uint32_t error_buf_size);
+#endif
 
 /**
  * Load a WASM module with specified load argument.

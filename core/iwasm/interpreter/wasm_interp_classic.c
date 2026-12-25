@@ -2125,6 +2125,9 @@ wasm_interp_call_func_bytecode(WASMModuleInstance *module,
 #endif /* end of WASM_ENABLE_EXCE_HANDLING != 0 */
             HANDLE_OP(EXT_OP_BLOCK)
             {
+#if WASM_ENABLE_READ_ONLY_BINARY != 0
+            indexed_block:
+#endif
                 read_leb_uint32(frame_ip, frame_ip_end, type_index);
                 param_cell_num =
                     ((WASMFuncType *)wasm_types[type_index])->param_cell_num;
@@ -2135,6 +2138,11 @@ wasm_interp_call_func_bytecode(WASMModuleInstance *module,
 
             HANDLE_OP(WASM_OP_BLOCK)
             {
+#if WASM_ENABLE_READ_ONLY_BINARY != 0
+                /* Only a single-byte negative signed LEB is a value type. */
+                if ((*frame_ip & 0xc0) != 0x40)
+                    goto indexed_block;
+#endif
                 value_type = *frame_ip++;
                 param_cell_num = 0;
                 cell_num = wasm_value_type_cell_num(value_type);
@@ -2166,6 +2174,9 @@ wasm_interp_call_func_bytecode(WASMModuleInstance *module,
 
             HANDLE_OP(EXT_OP_LOOP)
             {
+#if WASM_ENABLE_READ_ONLY_BINARY != 0
+            indexed_loop:
+#endif
                 read_leb_uint32(frame_ip, frame_ip_end, type_index);
                 param_cell_num =
                     ((WASMFuncType *)wasm_types[type_index])->param_cell_num;
@@ -2176,6 +2187,11 @@ wasm_interp_call_func_bytecode(WASMModuleInstance *module,
 
             HANDLE_OP(WASM_OP_LOOP)
             {
+#if WASM_ENABLE_READ_ONLY_BINARY != 0
+                /* Only a single-byte negative signed LEB is a value type. */
+                if ((*frame_ip & 0xc0) != 0x40)
+                    goto indexed_loop;
+#endif
                 value_type = *frame_ip++;
                 param_cell_num = 0;
                 cell_num = 0;
@@ -2186,6 +2202,9 @@ wasm_interp_call_func_bytecode(WASMModuleInstance *module,
 
             HANDLE_OP(EXT_OP_IF)
             {
+#if WASM_ENABLE_READ_ONLY_BINARY != 0
+            indexed_if:
+#endif
                 read_leb_uint32(frame_ip, frame_ip_end, type_index);
                 param_cell_num =
                     ((WASMFuncType *)wasm_types[type_index])->param_cell_num;
@@ -2196,6 +2215,11 @@ wasm_interp_call_func_bytecode(WASMModuleInstance *module,
 
             HANDLE_OP(WASM_OP_IF)
             {
+#if WASM_ENABLE_READ_ONLY_BINARY != 0
+                /* Only a single-byte negative signed LEB is a value type. */
+                if ((*frame_ip & 0xc0) != 0x40)
+                    goto indexed_if;
+#endif
                 value_type = *frame_ip++;
                 param_cell_num = 0;
                 cell_num = wasm_value_type_cell_num(value_type);
@@ -2311,7 +2335,24 @@ wasm_interp_call_func_bytecode(WASMModuleInstance *module,
                 lidx = POP_I32();
                 if (lidx > count)
                     lidx = count;
+#if WASM_ENABLE_READ_ONLY_BINARY != 0
+#if WASM_ENABLE_INSTRUCTION_METERING != 0
+                /* Charge one instruction per 16 skipped labels. Finish the
+                   branch before suspension so resume never repeats the scan. */
+                if (instructions_left > 0) {
+                    instructions_left -= (int)(lidx >> 4);
+                    if (instructions_left < 0)
+                        instructions_left = 0;
+                }
+#endif
+                while (lidx > 0) {
+                    skip_leb(frame_ip);
+                    lidx--;
+                }
+                read_leb_uint32(frame_ip, frame_ip_end, depth);
+#else
                 depth = frame_ip[lidx];
+#endif
                 goto label_pop_csp_n;
             }
 
@@ -4344,6 +4385,11 @@ wasm_interp_call_func_bytecode(WASMModuleInstance *module,
                 bh_assert(global_idx < module->e->global_count);
                 global = globals + global_idx;
                 global_addr = get_global_addr(global_data, global);
+#if WASM_ENABLE_READ_ONLY_BINARY != 0
+                if (global->type == VALUE_TYPE_I64
+                    || global->type == VALUE_TYPE_F64)
+                    goto wide_get;
+#endif
                 /* clang-format off */
 #if WASM_ENABLE_GC == 0
                 PUSH_I32(*(uint32 *)global_addr);
@@ -4368,6 +4414,9 @@ wasm_interp_call_func_bytecode(WASMModuleInstance *module,
                 bh_assert(global_idx < module->e->global_count);
                 global = globals + global_idx;
                 global_addr = get_global_addr(global_data, global);
+#if WASM_ENABLE_READ_ONLY_BINARY != 0
+            wide_get:
+#endif
                 PUSH_I64(GET_I64_FROM_ADDR((uint32 *)global_addr));
                 HANDLE_OP_END();
             }
@@ -4378,6 +4427,14 @@ wasm_interp_call_func_bytecode(WASMModuleInstance *module,
                 bh_assert(global_idx < module->e->global_count);
                 global = globals + global_idx;
                 global_addr = get_global_addr(global_data, global);
+#if WASM_ENABLE_READ_ONLY_BINARY != 0
+                if (global->type == VALUE_TYPE_I64
+                    || global->type == VALUE_TYPE_F64)
+                    goto wide_set;
+                if (module->module->aux_stack_size > 0
+                    && global_idx == module->module->aux_stack_top_global_index)
+                    goto check_aux_stack;
+#endif
                 /* clang-format off */
 #if WASM_ENABLE_GC == 0
                 *(int32 *)global_addr = POP_I32();
@@ -4399,6 +4456,9 @@ wasm_interp_call_func_bytecode(WASMModuleInstance *module,
                 bh_assert(global_idx < module->e->global_count);
                 global = globals + global_idx;
                 global_addr = get_global_addr(global_data, global);
+#if WASM_ENABLE_READ_ONLY_BINARY != 0
+            check_aux_stack:
+#endif
 #if WASM_ENABLE_MEMORY64 != 0
                 if (is_memory64) {
                     aux_stack_top = *(uint64 *)(frame_sp - 2);
@@ -4446,6 +4506,9 @@ wasm_interp_call_func_bytecode(WASMModuleInstance *module,
                 bh_assert(global_idx < module->e->global_count);
                 global = globals + global_idx;
                 global_addr = get_global_addr(global_data, global);
+#if WASM_ENABLE_READ_ONLY_BINARY != 0
+            wide_set:
+#endif
                 PUT_I64_TO_ADDR((uint32 *)global_addr, POP_I64());
                 HANDLE_OP_END();
             }

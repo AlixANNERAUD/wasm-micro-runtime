@@ -1015,6 +1015,9 @@ struct WASMModule {
 
     /* Whether there is possible memory grow, e.g. memory.grow opcode */
     bool possible_memory_grow;
+#if WASM_ENABLE_READ_ONLY_BINARY != 0
+    bool prepare_binary;
+#endif
 
     StringList const_str_list;
 #if WASM_ENABLE_FAST_INTERP == 0

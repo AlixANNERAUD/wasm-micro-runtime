@@ -6266,7 +6266,9 @@ load_from_sections(WASMModule *module, WASMSection *sections,
     uint32 aux_heap_base_global_index = (uint32)-1;
     WASMFuncType *func_type;
     uint8 malloc_free_io_type = VALUE_TYPE_I32;
-    bool reuse_const_strings = is_load_from_file_buf && !wasm_binary_freeable;
+    /* The in-place string path moves each name to append a terminator. */
+    bool reuse_const_strings = is_load_from_file_buf && !wasm_binary_freeable
+                               && !WASM_ENABLE_READ_ONLY_BINARY;
     bool clone_data_seg = is_load_from_file_buf && wasm_binary_freeable;
 #if WASM_ENABLE_BULK_MEMORY != 0
     bool has_datacount_section = false;
@@ -7063,6 +7065,24 @@ fail:
     return false;
 }
 
+#if WASM_ENABLE_READ_ONLY_BINARY != 0
+bool
+wasm_runtime_prepare_binary(uint8 *buf, uint32 size, char *error_buf,
+                            uint32 error_buf_size)
+{
+    WASMModule *module = create_module("", error_buf, error_buf_size);
+    bool valid;
+
+    if (!module)
+        return false;
+    module->prepare_binary = true;
+    /* Validate without resolving imports or instantiating the module. */
+    valid = load(buf, size, module, false, true, error_buf, error_buf_size);
+    wasm_loader_unload(module);
+    return valid;
+}
+#endif
+
 #if WASM_ENABLE_LIBC_WASI != 0
 /**
  * refer to
@@ -7718,7 +7738,7 @@ wasm_loader_find_block_addr(WASMExecEnv *exec_env, BlockAddr *block_addr_cache,
 
             case WASM_OP_BR_TABLE:
                 read_leb_uint32(p, p_end, count); /* label num */
-#if WASM_ENABLE_FAST_INTERP != 0
+#if WASM_ENABLE_FAST_INTERP != 0 || WASM_ENABLE_READ_ONLY_BINARY != 0
                 for (i = 0; i <= count; i++) /* labelidxs */
                     skip_leb_uint32(p, p_end);
 #else
@@ -11752,6 +11772,28 @@ read_leb_quick(uint8 **p_buf, uint32 maxbits, bool sign)
 
 #endif /* end of WASM_ENABLE_FAST_INTERP != 0 */
 
+#if WASM_ENABLE_READ_ONLY_BINARY != 0
+/* Only preparation can write. Require the plain encoding for unknown
+   operands on a polymorphic stack, just as in the original binary. */
+static bool
+check_operand_width(const WASMModule *module, uint8 *site, uint8 wide_opcode,
+                    bool wide, char *error_buf, uint32 error_buf_size)
+{
+    if (module->prepare_binary) {
+        if (*site != wide_opcode) {
+            if (wide)
+                *site = wide_opcode;
+            return true;
+        }
+    }
+    else if ((*site == wide_opcode) == wide)
+        return true;
+
+    set_error_buf(error_buf, error_buf_size, "invalid operand encoding");
+    return false;
+}
+#endif
+
 static bool
 wasm_loader_prepare_bytecode(WASMModule *module, WASMFunction *func,
                              uint32 cur_func_idx, char *error_buf,
@@ -12093,7 +12135,7 @@ re_scan:
                     block_type.is_value_type = false;
                     block_type.u.type =
                         (WASMFuncType *)module->types[type_index];
-#if WASM_ENABLE_FAST_INTERP == 0
+#if WASM_ENABLE_FAST_INTERP == 0 && WASM_ENABLE_READ_ONLY_BINARY == 0
                     /* If block use type index as block type, change the opcode
                      * to new extended opcode so that interpreter can resolve
                      * the block quickly.
@@ -12752,7 +12794,7 @@ re_scan:
                 uint32 depth = 0, default_arity, arity = 0;
                 BranchBlock *target_block;
                 BlockType *target_block_type;
-#if WASM_ENABLE_FAST_INTERP == 0
+#if WASM_ENABLE_FAST_INTERP == 0 && WASM_ENABLE_READ_ONLY_BINARY == 0
                 BrTableCache *br_table_cache = NULL;
                 uint8 *p_depth_begin, *p_depth, *p_opcode = p - 1;
                 uint32 j;
@@ -12784,7 +12826,7 @@ re_scan:
                 default_arity = block_type_get_arity(target_block_type,
                                                      target_block->label_type);
 
-#if WASM_ENABLE_FAST_INTERP == 0
+#if WASM_ENABLE_FAST_INTERP == 0 && WASM_ENABLE_READ_ONLY_BINARY == 0
                 p_depth_begin = p_depth = p;
 #endif
                 for (i = 0; i <= count; i++) {
@@ -12810,7 +12852,7 @@ re_scan:
                         goto fail;
                     }
 
-#if WASM_ENABLE_FAST_INTERP == 0
+#if WASM_ENABLE_FAST_INTERP == 0 && WASM_ENABLE_READ_ONLY_BINARY == 0
                     if (br_table_cache) {
                         br_table_cache->br_depths[i] = depth;
                     }
@@ -12851,7 +12893,7 @@ re_scan:
 #endif
                 }
 
-#if WASM_ENABLE_FAST_INTERP == 0
+#if WASM_ENABLE_FAST_INTERP == 0 && WASM_ENABLE_READ_ONLY_BINARY == 0
                 /* Set the tailing bytes to nop */
                 if (br_table_cache)
                     p_depth = p_depth_begin;
@@ -13238,6 +13280,9 @@ re_scan:
                 break;
             }
 
+#if WASM_ENABLE_READ_ONLY_BINARY != 0
+            case WASM_OP_DROP_64:
+#endif
             case WASM_OP_DROP:
             {
                 BranchBlock *cur_block = loader_ctx->frame_csp - 1;
@@ -13253,6 +13298,14 @@ re_scan:
                     goto fail;
                 }
 
+#if WASM_ENABLE_READ_ONLY_BINARY != 0
+                if (!check_operand_width(
+                        module, p - 1, WASM_OP_DROP_64,
+                        available_stack_cell > 0
+                            && is_64bit_type(*(loader_ctx->frame_ref - 1)),
+                        error_buf, error_buf_size))
+                    goto fail;
+#endif
                 if (available_stack_cell > 0) {
 #if WASM_ENABLE_GC != 0
                     if (wasm_is_type_multi_byte_type(
@@ -13280,7 +13333,7 @@ re_scan:
                     else if (is_64bit_type(*(loader_ctx->frame_ref - 1))) {
                         loader_ctx->frame_ref -= 2;
                         loader_ctx->stack_cell_num -= 2;
-#if WASM_ENABLE_FAST_INTERP == 0
+#if WASM_ENABLE_FAST_INTERP == 0 && WASM_ENABLE_READ_ONLY_BINARY == 0
                         *(p - 1) = WASM_OP_DROP_64;
 #endif
 #if WASM_ENABLE_FAST_INTERP != 0
@@ -13325,6 +13378,9 @@ re_scan:
                 break;
             }
 
+#if WASM_ENABLE_READ_ONLY_BINARY != 0
+            case WASM_OP_SELECT_64:
+#endif
             case WASM_OP_SELECT:
             {
                 uint8 ref_type;
@@ -13348,6 +13404,14 @@ re_scan:
                     goto fail;
                 }
 
+#if WASM_ENABLE_READ_ONLY_BINARY != 0
+                if (!check_operand_width(
+                        module, p - 1, WASM_OP_SELECT_64,
+                        available_stack_cell > 0
+                            && is_64bit_type(*(loader_ctx->frame_ref - 1)),
+                        error_buf, error_buf_size))
+                    goto fail;
+#endif
                 if (available_stack_cell > 0) {
                     switch (*(loader_ctx->frame_ref - 1)) {
                         case VALUE_TYPE_I32:
@@ -13356,9 +13420,9 @@ re_scan:
                             break;
                         case VALUE_TYPE_I64:
                         case VALUE_TYPE_F64:
-#if WASM_ENABLE_FAST_INTERP == 0
+#if WASM_ENABLE_FAST_INTERP == 0 && WASM_ENABLE_READ_ONLY_BINARY == 0
                             *(p - 1) = WASM_OP_SELECT_64;
-#else
+#elif WASM_ENABLE_FAST_INTERP != 0
                             if (loader_ctx->p_code_compiled) {
                                 uint8 opcode_tmp = WASM_OP_SELECT_64;
 #if WASM_ENABLE_LABELS_AS_VALUES != 0
@@ -13963,7 +14027,8 @@ re_scan:
                 PUSH_OFFSET_TYPE(local_type);
 #else
 #if (WASM_ENABLE_WAMR_COMPILER == 0) && (WASM_ENABLE_JIT == 0) \
-    && (WASM_ENABLE_FAST_JIT == 0) && (WASM_ENABLE_DEBUG_INTERP == 0)
+    && (WASM_ENABLE_FAST_JIT == 0) && (WASM_ENABLE_DEBUG_INTERP == 0) \
+    && (WASM_ENABLE_READ_ONLY_BINARY == 0)
                 if (local_offset < 0x80
 #if WASM_ENABLE_GC != 0
                     && !wasm_is_type_reftype(local_type)
@@ -14045,7 +14110,8 @@ re_scan:
                 }
 #else
 #if (WASM_ENABLE_WAMR_COMPILER == 0) && (WASM_ENABLE_JIT == 0) \
-    && (WASM_ENABLE_FAST_JIT == 0) && (WASM_ENABLE_DEBUG_INTERP == 0)
+    && (WASM_ENABLE_FAST_JIT == 0) && (WASM_ENABLE_DEBUG_INTERP == 0) \
+    && (WASM_ENABLE_READ_ONLY_BINARY == 0)
                 if (local_offset < 0x80
 #if WASM_ENABLE_GC != 0
                     && !wasm_is_type_reftype(local_type)
@@ -14127,7 +14193,8 @@ re_scan:
                                - wasm_value_type_cell_num(local_type)));
 #else
 #if (WASM_ENABLE_WAMR_COMPILER == 0) && (WASM_ENABLE_JIT == 0) \
-    && (WASM_ENABLE_FAST_JIT == 0) && (WASM_ENABLE_DEBUG_INTERP == 0)
+    && (WASM_ENABLE_FAST_JIT == 0) && (WASM_ENABLE_DEBUG_INTERP == 0) \
+    && (WASM_ENABLE_READ_ONLY_BINARY == 0)
                 if (local_offset < 0x80
 #if WASM_ENABLE_GC != 0
                     && !wasm_is_type_reftype(local_type)
@@ -14191,7 +14258,9 @@ re_scan:
 
                 PUSH_TYPE(global_type);
 
-#if WASM_ENABLE_FAST_INTERP == 0
+#if WASM_ENABLE_READ_ONLY_BINARY != 0
+                /* The interpreter checks the global at run time. */
+#elif WASM_ENABLE_FAST_INTERP == 0
                 if (global_type == VALUE_TYPE_I64
                     || global_type == VALUE_TYPE_F64) {
 #if WASM_ENABLE_DEBUG_INTERP != 0
@@ -14273,7 +14342,9 @@ re_scan:
                 }
 #endif
 
-#if WASM_ENABLE_FAST_INTERP == 0
+#if WASM_ENABLE_READ_ONLY_BINARY != 0
+                /* The interpreter checks the global at run time. */
+#elif WASM_ENABLE_FAST_INTERP == 0
                 if (global_type == VALUE_TYPE_I64
                     || global_type == VALUE_TYPE_F64) {
 #if WASM_ENABLE_DEBUG_INTERP != 0

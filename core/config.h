@@ -294,6 +294,11 @@
 #endif
 #endif
 
+/* Keep the input bytes immutable for the classic interpreter. */
+#ifndef WASM_ENABLE_READ_ONLY_BINARY
+#define WASM_ENABLE_READ_ONLY_BINARY 0
+#endif
+
 /* Enable fast interpreter or not */
 #ifndef WASM_ENABLE_FAST_INTERP
 #define WASM_ENABLE_FAST_INTERP 0
@@ -636,6 +641,16 @@ unless used elsewhere */
 
 #ifndef WASM_ENABLE_EXCE_HANDLING
 #define WASM_ENABLE_EXCE_HANDLING 0
+#endif
+
+#if WASM_ENABLE_READ_ONLY_BINARY != 0
+#if WASM_ENABLE_INTERP == 0 || WASM_ENABLE_FAST_INTERP != 0 \
+    || WASM_ENABLE_AOT != 0 || WASM_ENABLE_JIT != 0 || WASM_ENABLE_FAST_JIT != 0 \
+    || WASM_ENABLE_MINI_LOADER != 0 || WASM_ENABLE_DEBUG_INTERP != 0 \
+    || WASM_ENABLE_GC != 0 || WASM_ENABLE_EXCE_HANDLING != 0 \
+    || WASM_ENABLE_WAMR_COMPILER != 0
+#error "Read-only binaries require the classic interpreter and full loader without debugging, GC or exception handling"
+#endif
 #endif
 
 #ifndef WASM_ENABLE_TAGS
